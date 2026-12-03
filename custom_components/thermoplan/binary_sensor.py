@@ -28,6 +28,12 @@ class HeatingSeasonSensor(ThermoplanEntity, BinarySensorEntity):
     def is_on(self) -> bool:
         return self._controller.season_active
 
+    @property
+    def extra_state_attributes(self) -> dict:
+        """Start and end as MM-DD, so the card can draw the season without admin rights."""
+        settings = self._controller.data.settings
+        return {"start": "%02d-%02d" % tuple(settings.season_start), "end": "%02d-%02d" % tuple(settings.season_end)}
+
 
 class AwaySensor(ThermoplanEntity, BinarySensorEntity):
     """On while the away period runs (use it to trigger your own automations)."""

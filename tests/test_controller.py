@@ -875,3 +875,39 @@ async def test_real_thermostat_unavailable_is_logged_and_warned(hass, hass_stora
     await controller.async_evaluate()
     assert f"{room_id}:real_unavailable" not in controller.warnings
     assert any("climate.real is available again" in e["message"] for e in controller.events)
+
+
+async def test_set_season_from_card(hass: HomeAssistant, hass_storage, hass_ws_client) -> None:
+    """thermoplan/set_season changes only the season, without a reload, and the sensor shows start/end."""
+    from homeassistant.helpers import entity_registry as er
+    from homeassistant.setup import async_setup_component
+
+    assert await async_setup_component(hass, "websocket_api", {})
+    hass.states.async_set(ROOM, "heat", {"temperature": 15})
+    async_mock_service(hass, "climate", "set_temperature")
+    entry = await _setup(hass, hass_storage)
+    controller = entry.runtime_data
+    sensor = next(
+        e.entity_id for e in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+        if e.translation_key == "heating_season"
+    )
+    settings = controller.data.settings
+    assert hass.states.get(sensor).attributes["start"] == "%02d-%02d" % tuple(settings.season_start)
+    assert hass.states.get(sensor).attributes["end"] == "%02d-%02d" % tuple(settings.season_end)
+
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "thermoplan/set_season", "start": [9, 15], "end": [2, 29]})
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+    assert hass.config_entries.async_loaded_entries(DOMAIN)[0].runtime_data is controller  # no reload
+    assert controller.data.settings.season_start == (9, 15)
+    assert controller.data.settings.season_end == (2, 29)
+    assert hass_storage[DOMAIN]["data"]["settings"]["season_start"] == [9, 15]
+    assert hass.states.get(sensor).attributes["start"] == "09-15"
+    assert hass.states.get(sensor).attributes["end"] == "02-29"
+
+    for start, end in (([2, 30], [4, 30]), ([10, 1], [10, 1]), (["10", 1], [4, 30])):
+        await client.send_json_auto_id({"type": "thermoplan/set_season", "start": start, "end": end})
+        reply = await client.receive_json()
+        assert not reply["success"] and reply["error"]["code"] == "invalid", (start, end)
+    assert controller.data.settings.season_start == (9, 15)

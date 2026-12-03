@@ -34,7 +34,7 @@ const states = {
   "select.thermoplan_profile": { state: "Home", attributes: { options: ["Home", "Working", "Eco"] } },
   "number.thermoplan_away_days": { state: "0", attributes: {} },
   "date.thermoplan_away_until": { state: "unknown", attributes: {} },
-  "binary_sensor.thermoplan_heating_season": { state: "on", attributes: {} },
+  "binary_sensor.thermoplan_heating_season": { state: "on", attributes: { start: "10-01", end: "04-30" } },
   "binary_sensor.thermoplan_problem": { state: "on", attributes: { warnings: ["Bathroom: the target of 20 °C has not been reached for 3.4 h"] } },
 };
 const entities = {
@@ -52,7 +52,7 @@ for (const [key, name, cur, target, reason] of rooms) {
   entities[`sensor.room_${key}`] = { platform: "thermoplan", translation_key: "room_target", device_id: key };
   devices[key] = { name };
 }
-const hass = { language: lang, states, entities, devices, callService: async () => {}, callWS: async () => ({}) };
+const hass = { language: lang, states, entities, devices, user: { is_admin: true }, callService: async () => {}, callWS: async () => ({}) };
 
 await import("../../custom_components/thermoplan/frontend/thermoplan-card.js");
 const Card = customElements.get("thermoplan-card");
@@ -78,10 +78,46 @@ if (params.get("check")) {
   // really rendered (CSS display), not just the hidden property: a `display` rule used to beat `hidden`
   const vis = (sel) => { const el = card.shadowRoot.querySelector(sel); return !!el && el.getClientRects().length > 0; };
   const names = () => [...card.shadowRoot.querySelectorAll(".roomlist .room .name > div:first-child")].map((d) => d.textContent);
-  const tiles = () => [...card.shadowRoot.querySelectorAll(".tile")].map((t) => t.textContent);
-  expect(vis('[data-ref="profiles"]') && vis('[data-ref="awayRow"]') && vis('[data-ref="warn"]') && vis('[data-ref="list"]') && vis('[data-ref="seasonHead"]'), "default shows all sections");
+  const sel = () => card.shadowRoot.querySelector(".profile-select");
+  const tiles = () => [...card.shadowRoot.querySelectorAll(".profile-select option")].map((o) => o.textContent);
+  expect(vis('[data-ref="profiles"]') && vis('[data-ref="awayRow"]') && vis('[data-ref="warn"]') && vis('[data-ref="list"]') && vis(".strip"), "default shows all sections");
+  expect(!vis('[data-ref="seasonHead"]'), "season strip replaces the badge");
+  // season strip: handles at 1 Oct and after 30 Apr, highlighted in two parts (over the new year)
+  const root = card.shadowRoot;
+  const strip = root.querySelector(".strip");
+  expect(root.querySelectorAll(".strip .seg").length === 2, "two season parts");
+  const ws = [];
+  hass.callWS = async (msg) => { ws.push(msg); return null; };
+  const handle = root.querySelectorAll(".strip .handle")[0];
+  const rect = strip.getBoundingClientRect();
+  const at = (md) => rect.left + rect.width * ((new Date(2024, md[0] - 1, md[1]) - new Date(2024, 0, 1)) / 86400000 + 0.5) / 366;
+  const fire = (type, x) => handle.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: rect.top + 10, pointerId: 1 }));
+  fire("pointerdown", at([10, 1])); fire("pointermove", at([9, 20])); fire("pointermove", at([9, 15])); fire("pointerup", at([9, 15]));
+  expect(JSON.stringify(ws) === '[{"type":"thermoplan/set_season","start":[9,15],"end":[4,30]}]', "drag saves once: " + JSON.stringify(ws));
+  expect(root.querySelector(".season-detail").hidden, "details closed by default");
+  strip.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(!root.querySelector(".season-detail").hidden && root.querySelectorAll(".season-range button").length === 2, "click shows start/end");
+  root.querySelectorAll(".season-range button")[1].click(); // end
+  const pop = () => root.querySelector(".season-pop");
+  expect(!!pop() && pop().querySelectorAll(".days button").length === 30 && pop().querySelector(".days .sel")?.textContent === "30", "end picker shows April");
+  pop().querySelectorAll(".months button")[1].click(); // February
+  expect(pop().querySelectorAll(".days button").length === 29, "February has 29 days");
+  pop().querySelectorAll(".days button")[28].click();
+  expect(JSON.stringify(ws[1]) === '{"type":"thermoplan/set_season","start":[9,15],"end":[2,29]}' && !pop(), "picked day saves: " + JSON.stringify(ws[1]));
+  // the sent value stays until hass confirms it
+  card.hass = hass;
+  expect(root.querySelectorAll(".season-range button")[1].textContent.includes("29"), "pending value kept");
+  hass.user = { is_admin: false };
+  states["binary_sensor.thermoplan_heating_season"] = { state: "on", attributes: { start: "09-15", end: "02-29" } };
+  card.hass = { ...hass };
+  expect(!vis(".strip .handle") && root.querySelector(".season-range button").disabled, "read only for non-admins");
+  hass.user = { is_admin: true };
   expect(!vis('[data-ref="table"]'), "card uses the compact room list");
-  expect(tiles().join() === "Home,Working,Eco" && card.shadowRoot.querySelector(".tile.active")?.textContent === "Home", "profile tiles: " + tiles());
+  expect(tiles().join() === "Home,Working,Eco" && sel()?.value === "Home", "profile dropdown: " + tiles());
+  const calls = [];
+  hass.callService = async (...args) => { calls.push(args); };
+  sel().value = "Eco"; sel().dispatchEvent(new Event("change"));
+  expect(JSON.stringify(calls[0]) === '["select","select_option",{"entity_id":"select.thermoplan_profile","option":"Eco"}]', "dropdown switches profile: " + JSON.stringify(calls));
   expect(names().join() === "Bedroom,Kitchen,Living room", "default shows all rooms sorted: " + names());
   expect(card.shadowRoot.querySelector("h2")?.textContent === "Thermoplan", "default title");
   const T = (en, de) => (lang === "de" ? de : en);
@@ -98,7 +134,7 @@ if (params.get("check")) {
   expect(config.show_away === false && config.show_season === false && config.show_legend === false && config.show_title === false, "flags written: " + JSON.stringify(config));
   expect(!("show_warnings" in config) && !("mode" in config), "defaults not written: " + JSON.stringify(config));
   expect(JSON.stringify(config.rooms) === '["sensor.room_living","sensor.room_kitchen"]', "rooms in pick order: " + JSON.stringify(config.rooms));
-  expect(!vis('[data-ref="awayRow"]') && !vis('[data-ref="seasonHead"]') && !vis('[data-ref="legend"]') && vis('[data-ref="profiles"]'), "sections really hidden");
+  expect(!vis('[data-ref="awayRow"]') && !vis(".strip") && !vis('[data-ref="legend"]') && vis('[data-ref="profiles"]'), "sections really hidden");
   expect(!vis('[data-ref="head"]'), "no title and no season: header gone");
   expect(names().join() === "Living room,Kitchen", "room filter keeps config order: " + names());
   click("Living room"); click("Kitchen");
@@ -106,14 +142,16 @@ if (params.get("check")) {
   // profiles mode: only tiles; the editor shows profile choices and no switches
   setMode("profiles");
   expect(config.mode === "profiles", "mode written");
-  expect(vis('[data-ref="profiles"]') && !vis('[data-ref="warn"]') && !vis('[data-ref="list"]') && !vis('[data-ref="resetRow"]') && !vis('[data-ref="awayRow"]'), "profiles mode shows only tiles");
+  expect(vis('[data-ref="profiles"]') && !vis('[data-ref="warn"]') && !vis('[data-ref="list"]') && !vis('[data-ref="resetRow"]') && !vis('[data-ref="awayRow"]') && !vis(".strip"), "profiles mode shows only the dropdown");
   expect(!byLabel("Living room") && !byLabel(T("Warnings", "Warnungen")) && !!byLabel("Working"), "profiles editor fields");
   click("Eco"); click("Home");
   expect(JSON.stringify(config.profiles) === '["Eco","Home"]' && tiles().join() === "Home,Eco", "profile filter: " + tiles());
+  click("Home");
+  expect(tiles().join() === "Home,Eco" && sel().value === "Home" && sel().options[0].disabled, "filtered-out active profile still shown, disabled: " + tiles());
   expect(card.getCardSize() === 1, "card size " + card.getCardSize());
   // rooms mode: no profiles, no away
   setMode("rooms");
-  expect(!vis('[data-ref="profiles"]') && !vis('[data-ref="awayRow"]') && vis('[data-ref="list"]') && vis('[data-ref="warn"]') && vis('[data-ref="resetRow"]'), "rooms mode");
+  expect(!vis('[data-ref="profiles"]') && !vis('[data-ref="awayRow"]') && vis('[data-ref="list"]') && vis('[data-ref="warn"]') && vis('[data-ref="resetRow"]') && !vis(".strip"), "rooms mode");
   expect(!byLabel("Working") && !!byLabel("Kitchen"), "rooms editor fields");
   // legacy config: empty title hides it
   show({ title: "" });

@@ -1,5 +1,6 @@
 // Shared helpers for the Thermoplan card and panel (no build step, no dependencies).
 import { visibleProfiles } from "./thermoplan-card-config.js";
+import { parseMd } from "./thermoplan-season-logic.js";
 
 const STRINGS = {
   en: {
@@ -173,13 +174,16 @@ export const STYLE = `
   .head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 12px; }
   .head h2 { margin: 0; flex: 1; min-width: 0; }
   .head .badge:first-child { margin-left: auto; }
-  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-bottom: 12px; }
-  .tile { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 10px; border: 0; border-radius: 10px;
-    background: var(--secondary-background-color); color: var(--primary-text-color); font: inherit; font-size: 0.95em;
-    text-align: left; line-height: 1.2; cursor: pointer; overflow-wrap: anywhere; }
-  .tile ha-icon { --mdc-icon-size: 20px; flex: none; color: var(--secondary-text-color); }
-  .tile.active { background: var(--primary-color); color: var(--text-primary-color, #fff); }
-  .tile.active ha-icon { color: inherit; }
+  .profiles { margin-bottom: 12px; }
+  .profile-field { font-size: 0.8em; }
+  .select-wrap { position: relative; }
+  .select-wrap::after { content: "▾"; position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
+    pointer-events: none; color: var(--secondary-text-color); font-size: 1.2em; }
+  .profile-select { width: 100%; appearance: none; -webkit-appearance: none; box-sizing: border-box; min-height: 44px;
+    padding: 10px 36px 10px 12px; font: inherit; font-size: 1.25em; cursor: pointer; color: var(--primary-text-color);
+    background: var(--secondary-background-color); border: 1px solid var(--divider-color); border-radius: 8px; }
+  .profile-select:focus { outline: 2px solid var(--primary-color); outline-offset: -1px; }
+  .profile-select option { background: var(--card-background-color); color: var(--primary-text-color); }
   .roomlist .room { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--divider-color); }
   .roomlist .name { flex: 1; min-width: 0; }
   .roomlist .name > div:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -192,17 +196,20 @@ export const STYLE = `
 // Build the overview DOM once and return an update(hass) function.
 // ``show`` hides sections (profiles, away, season, warnings, rooms, legend, reset: false = hidden); ``rooms`` limits
 // the rooms to these room target sensors, in this order (empty = all rooms); ``profiles`` limits the profile
-// buttons (empty = all). ``compact`` (the card) shows profiles as tiles and rooms as two-line rows instead of
+// buttons (empty = all). ``season`` (card) is a factory for the heating season strip (thermoplan-season.js;
+// passed in to avoid an import cycle); without it the season is a badge. ``compact`` (the card) shows profiles as a dropdown and rooms as two-line rows instead of
 // chips and a table, so it fits a dashboard column.
 export function mountOverview(root, getHass, {
   showTitle = true, title = "Thermoplan", show = {}, rooms: onlyRooms = [], profiles: onlyProfiles = [], compact = false,
+  season: seasonFactory = null,
 } = {}) {
   const visible = (key) => show[key] !== false;
   root.innerHTML = `
     <div class="head" data-ref="head">${showTitle ? `<h2></h2>` : ""}<span class="badge" data-ref="seasonHead"></span></div>
     <div class="empty" data-ref="missing" hidden></div>
     <div class="warnbox" data-ref="warn" hidden></div>
-    <div class="${compact ? "tiles" : "row"}" data-ref="profiles"></div>
+    <div class="${compact ? "profiles" : "row"}" data-ref="profiles"></div>
+    <div data-ref="seasonSlot"></div>
     <div class="row away" data-ref="awayRow">
       <label class="field"><span data-ref="untilLabel"></span>
         <input class="away-input wide" type="date" data-ref="untilInput" /></label>
@@ -221,11 +228,15 @@ export function mountOverview(root, getHass, {
   const ref = (name) => root.querySelector(`[data-ref="${name}"]`);
   const el = Object.fromEntries([
     "missing", "profiles", "awayRow", "awayLabel", "awayInput", "untilLabel", "untilInput", "awayBack", "awayInfo",
-    "season", "seasonHead", "head", "roomsTitle", "rooms", "tableHead", "list", "resetAll", "resetRow", "legend", "warn", "table",
+    "season", "seasonHead", "seasonSlot", "head", "roomsTitle", "rooms", "tableHead", "list", "resetAll", "resetRow", "legend", "warn", "table",
   ].map((name) => [name, ref(name)]));
   if (showTitle) el.head.querySelector("h2").textContent = title;
 
   let entities = discover(getHass());
+  const picker = seasonFactory ? seasonFactory({
+    onChange: (start, end) => getHass().callWS({ type: "thermoplan/set_season", start, end }),
+  }) : null;
+  if (picker) el.seasonSlot.append(picker.el);
   // Inputs are applied on change, and are not overwritten from state while being edited.
   const editing = new Set();
   for (const input of [el.awayInput, el.untilInput]) {
@@ -250,12 +261,16 @@ export function mountOverview(root, getHass, {
     if (entities.away) getHass().callService("number", "set_value", { entity_id: entities.away, value: 0 });
   });
 
-  const profileButton = (hass, option, active) => {
-    const pick = () => hass.callService("select", "select_option", { entity_id: entities.profile, option });
-    if (!compact) return h("button", { class: "chip" + (active ? " active" : ""), onclick: pick }, option);
-    const icon = /^(off|aus)$/i.test(option.trim()) ? "mdi:power" : active ? "mdi:radiator" : "mdi:radiator-disabled";
-    return h("button", { class: "tile" + (active ? " active" : ""), title: option, onclick: pick },
-      h("ha-icon", { icon }), h("span", {}, option));
+  const pickProfile = (hass, option) => hass.callService("select", "select_option", { entity_id: entities.profile, option });
+  // panel: one chip per profile; card: a dropdown (the active profile is listed even when the card filters it out)
+  const profileControls = (hass, options, active) => {
+    if (!compact) {
+      return options.map((option) => h("button", { class: "chip" + (option === active ? " active" : ""), onclick: () => pickProfile(hass, option) }, option));
+    }
+    const list = options.includes(active) || !active ? options : [active, ...options];
+    const select = h("select", { class: "profile-select", onchange: (ev) => pickProfile(hass, ev.target.value) },
+      ...list.map((option) => h("option", { value: option, selected: option === active, disabled: !options.includes(option) }, option)));
+    return [h("label", { class: "field profile-field" }, h("span", {}, tr(hass, "profile")), h("div", { class: "select-wrap" }, select))];
   };
 
   return function update(hass) {
@@ -275,7 +290,7 @@ export function mountOverview(root, getHass, {
     const sig = options.join("|") + "#" + (profileState?.state ?? "");
     if (el.profiles.dataset.sig !== sig) {
       el.profiles.dataset.sig = sig;
-      el.profiles.replaceChildren(...options.map((option) => profileButton(hass, option, option === profileState.state)));
+      el.profiles.replaceChildren(...profileControls(hass, options, profileState?.state));
     }
 
     // Away + season
@@ -291,12 +306,18 @@ export function mountOverview(root, getHass, {
       el.untilInput.value = /^\d{4}-\d{2}-\d{2}$/.test(until.state) ? until.state : today;
     }
     const season = entities.season && hass.states[entities.season];
-    // the card shows the season next to the title, the panel in the away row
+    // the card shows the month strip (or, with an older backend without start/end, a badge next to the title);
+    // the panel shows a badge in the away row
+    const start = parseMd(season?.attributes?.start);
+    const end = parseMd(season?.attributes?.end);
+    const strip = !!(picker && start && end);
+    el.seasonSlot.hidden = !strip || !visible("season");
+    if (strip && visible("season")) picker.update(hass, { start, end, readOnly: !hass.user?.is_admin });
     const seasonEl = compact ? el.seasonHead : el.season;
     (compact ? el.season : el.seasonHead).hidden = true;
     seasonEl.textContent = season ? tr(hass, season.state === "on" ? "season_on" : "season_off") : "";
     seasonEl.classList.toggle("on", season?.state === "on");
-    seasonEl.hidden = !season || !visible("season");
+    seasonEl.hidden = !season || !visible("season") || strip;
     el.head.hidden = !showTitle && el.seasonHead.hidden;
     const awayState = entities.awayActive && hass.states[entities.awayActive];
     const info = awayState?.state === "on" ? awayState.attributes : null;

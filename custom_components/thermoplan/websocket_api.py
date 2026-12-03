@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 
 from .const import DOMAIN
 from .engine.schedule import validate
+from .engine.season import valid_month_day
 from .model import (
     CUTOFF_GLOBAL,
     CUTOFF_NONE,
@@ -50,7 +51,7 @@ def _with_controller(func):
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for handler in (ws_get, ws_set_profiles, ws_set_schedule, ws_delete_schedule, ws_set_room_plan, ws_set_settings, ws_import_schedy, ws_save_room, ws_delete_room, ws_get_log, ws_hold, ws_cancel_hold, ws_get_learning, ws_reset_learning, ws_merge_stats, ws_export, ws_restore):
+    for handler in (ws_get, ws_set_profiles, ws_set_schedule, ws_delete_schedule, ws_set_room_plan, ws_set_settings, ws_set_season, ws_import_schedy, ws_save_room, ws_delete_room, ws_get_log, ws_hold, ws_cancel_hold, ws_get_learning, ws_reset_learning, ws_merge_stats, ws_export, ws_restore):
         websocket_api.async_register_command(hass, handler)
 
 
@@ -146,6 +147,22 @@ async def ws_set_settings(hass, connection, msg, controller) -> None:
         connection.send_error(msg["id"], "invalid", f"Malformed settings: {err}")
         return
     await controller.async_set_settings(settings)
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "thermoplan/set_season", vol.Required("start"): list, vol.Required("end"): list}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+@_with_controller
+async def ws_set_season(hass, connection, msg, controller) -> None:
+    """Change only the heating season start/end ([month, day]); used by the card's month strip."""
+    start, end = msg["start"], msg["end"]
+    if not (valid_month_day(start) and valid_month_day(end)) or start == end:
+        connection.send_error(msg["id"], "invalid", "start and end must be different [month, day] dates")
+        return
+    await controller.async_set_season(tuple(start), tuple(end))
     connection.send_result(msg["id"])
 
 
