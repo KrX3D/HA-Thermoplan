@@ -2,14 +2,14 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
-  SECTIONS, configFromData, editorData, overviewOptions, roomOptions,
+  SECTIONS, cardSize, configFromData, editorData, overviewOptions, profileOptions, roomOptions, visibleProfiles,
 } from "../../custom_components/thermoplan/frontend/thermoplan-card-config.js";
 
 const allShown = Object.fromEntries(SECTIONS.map((k) => [k, true]));
 
 describe("overviewOptions", () => {
   test("defaults", () => {
-    assert.deepEqual(overviewOptions({}), { title: "Thermoplan", showTitle: true, show: allShown, rooms: [] });
+    assert.deepEqual(overviewOptions({}), { title: "Thermoplan", showTitle: true, show: allShown, rooms: [], profiles: [], compact: true });
     assert.deepEqual(overviewOptions(undefined), overviewOptions({}));
   });
   test("an empty title or show_title false hides the title", () => {
@@ -27,11 +27,37 @@ describe("overviewOptions", () => {
   });
 });
 
+describe("card modes", () => {
+  const shown = (config) => Object.entries(overviewOptions(config).show).filter(([, v]) => v).map(([k]) => k).join();
+  test("profiles mode shows only the profiles, whatever the flags say", () => {
+    assert.equal(shown({ mode: "profiles", show_away: true, show_season: true }), "profiles");
+  });
+  test("rooms mode never shows profiles, away or season", () => {
+    assert.equal(shown({ mode: "rooms" }), "warnings,rooms,legend,reset");
+    assert.equal(shown({ mode: "rooms", show_legend: false }), "warnings,rooms,reset");
+  });
+  test("full (default, also for unknown modes) shows every section not switched off", () => {
+    assert.equal(shown({ mode: "bogus" }), SECTIONS.join());
+    assert.equal(shown({ show_season: false, show_away: false }), "profiles,warnings,rooms,legend,reset");
+  });
+  test("profile filter keeps the select's order and drops unknown names", () => {
+    assert.deepEqual(visibleProfiles(["Home", "Work", "Off"], []), ["Home", "Work", "Off"]);
+    assert.deepEqual(visibleProfiles(["Home", "Work", "Off"], ["Off", "Gone", "Home"]), ["Home", "Off"]);
+    assert.deepEqual(visibleProfiles(["Home"], undefined), ["Home"]);
+  });
+  test("card size follows the mode", () => {
+    assert.equal(cardSize({ mode: "profiles" }, 5, 6), 4); // title + 3 rows of tiles
+    assert.equal(cardSize({ mode: "profiles", title: "", profiles: ["a", "b"] }, 5, 6), 1);
+    assert.equal(cardSize({ mode: "rooms" }, 5, 6), 6);
+    assert.equal(cardSize({}, 5, 6), 10);
+  });
+});
+
 describe("card editor config", () => {
   test("editorData fills every field", () => {
     assert.deepEqual(editorData({}), {
-      title: "Thermoplan", show_title: true, rooms: [],
-      show_profiles: true, show_away: true, show_warnings: true, show_rooms: true, show_legend: true, show_reset: true,
+      mode: "full", title: "Thermoplan", show_title: true, rooms: [], profiles: [],
+      show_profiles: true, show_away: true, show_season: true, show_warnings: true, show_rooms: true, show_legend: true, show_reset: true,
     });
     const d = editorData({ title: "", show_rooms: false, rooms: ["sensor.a"] });
     assert.equal(d.title, "");
@@ -61,7 +87,17 @@ describe("card editor config", () => {
     assert.deepEqual(out, { type: "custom:thermoplan-card", grid_options: { columns: 6 }, title: "" });
     assert.equal(cfg.show_reset, false);
   });
+  test("mode is written unless it is full; profiles like rooms", () => {
+    const out = configFromData({ mode: "rooms" }, { ...editorData({}), mode: "profiles", profiles: ["Off"] });
+    assert.equal(out.mode, "profiles");
+    assert.deepEqual(out.profiles, ["Off"]);
+    const back = configFromData(out, { ...editorData(out), mode: "full", profiles: [] });
+    assert.equal("mode" in back, false);
+    assert.equal("profiles" in back, false);
+  });
   test("round trip keeps the config", () => {
+    const p = { type: "custom:thermoplan-card", mode: "profiles", title: "Heizprofil", profiles: ["Aus", "Spar"] };
+    assert.deepEqual(configFromData(p, editorData(p)), p);
     const cfg = { type: "custom:thermoplan-card", title: "Heizung", show_warnings: false, rooms: ["sensor.b", "sensor.a"] };
     assert.deepEqual(configFromData(cfg, editorData(cfg)), cfg);
   });
@@ -74,5 +110,8 @@ describe("roomOptions", () => {
       { value: "sensor.a", label: "Bad" }, { value: "sensor.b", label: "Küche" }, { value: "sensor.gone", label: "sensor.gone" },
     ]);
     assert.deepEqual(roomOptions([], undefined), []);
+  });
+  test("profile options include configured profiles that were removed", () => {
+    assert.deepEqual(profileOptions(["Home"], ["Old"]), [{ value: "Home", label: "Home" }, { value: "Old", label: "Old" }]);
   });
 });

@@ -84,17 +84,24 @@ The panel is available in English and German (`docs/screenshots/*-de.png`). Scre
 
 ### Dashboard card
 
-Add the **Thermoplan** card from the card picker. Its editor sets the title, which rooms to show (none selected = all, in the order picked) and which sections to show. In YAML:
+Add the **Thermoplan** card from the card picker. Pick a card type first; the editor then only shows what fits it:
+
+- **Profile**: only the profile tiles (no away, heating season or warnings). Optionally limit which profiles are shown.
+- **Rooms**: the rooms with temperature, target and status (Boost / Reset buttons), plus warnings, legend and reset button.
+- **Complete** (default): profiles, away, heating season, warnings and rooms; each part can be switched off.
+
+In YAML:
 
 ```yaml
 type: custom:thermoplan-card
-title: Heizung
+mode: profiles        # profiles | rooms | full (default)
+title: Heizprofil
+profiles: [Heizen (Arbeiten), Aus]  # profiles to show; omit for all
 rooms: [sensor.living_room_target, sensor.kitchen_target]  # room target sensors; omit for all rooms
-show_title: true      # all show_* default to true
-show_profiles: true
-show_away: true       # away date/days and heating season
+show_title: true      # all show_* default to true; only used where the mode shows that part
+show_away: true       # away date/days
+show_season: true     # heating season badge next to the title
 show_warnings: true
-show_rooms: true      # room table
 show_legend: true
 show_reset: true      # "Reset manual changes and holds" button
 ```
