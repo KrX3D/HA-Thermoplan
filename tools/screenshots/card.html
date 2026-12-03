@@ -31,7 +31,7 @@ const params = new URLSearchParams(location.hash.slice(1));
 const lang = params.get("lang") || "en";
 const rooms = [["living", "Living room", 21.8, 22.5, "schedule"], ["bedroom", "Bedroom", 20.4, 19, "override"], ["kitchen", "Kitchen", 20.1, 20.5, "schedule"]];
 const states = {
-  "select.thermoplan_profile": { state: "Home", attributes: { options: ["Home", "Working", "Away"] } },
+  "select.thermoplan_profile": { state: "Home", attributes: { options: ["Home", "Working", "Eco"] } },
   "number.thermoplan_away_days": { state: "0", attributes: {} },
   "date.thermoplan_away_until": { state: "unknown", attributes: {} },
   "binary_sensor.thermoplan_heating_season": { state: "on", attributes: {} },
@@ -75,32 +75,46 @@ show(config);
 if (params.get("check")) {
   const fails = [];
   const expect = (ok, what) => { if (!ok) fails.push(what); };
-  const vis = (sel) => { const el = card.shadowRoot.querySelector(sel); return !!el && !el.hidden; };
-  const names = () => [...card.shadowRoot.querySelectorAll("tbody tr td:first-child")].map((td) => td.textContent);
-  expect(vis('[data-ref="profiles"]') && vis('[data-ref="awayRow"]') && vis('[data-ref="warn"]') && vis('[data-ref="table"]'), "default shows all sections");
+  // really rendered (CSS display), not just the hidden property: a `display` rule used to beat `hidden`
+  const vis = (sel) => { const el = card.shadowRoot.querySelector(sel); return !!el && el.getClientRects().length > 0; };
+  const names = () => [...card.shadowRoot.querySelectorAll(".roomlist .room .name > div:first-child")].map((d) => d.textContent);
+  const tiles = () => [...card.shadowRoot.querySelectorAll(".tile")].map((t) => t.textContent);
+  expect(vis('[data-ref="profiles"]') && vis('[data-ref="awayRow"]') && vis('[data-ref="warn"]') && vis('[data-ref="list"]') && vis('[data-ref="seasonHead"]'), "default shows all sections");
+  expect(!vis('[data-ref="table"]'), "card uses the compact room list");
+  expect(tiles().join() === "Home,Working,Eco" && card.shadowRoot.querySelector(".tile.active")?.textContent === "Home", "profile tiles: " + tiles());
   expect(names().join() === "Bedroom,Kitchen,Living room", "default shows all rooms sorted: " + names());
   expect(card.shadowRoot.querySelector("h2")?.textContent === "Thermoplan", "default title");
-  // editor (plain fallback): untick profiles and legend, pick two rooms, hide title
+  const T = (en, de) => (lang === "de" ? de : en);
   const boxes = () => [...editor.querySelectorAll('input[type="checkbox"]')];
   const byLabel = (text) => boxes().find((b) => b.parentElement.textContent.trim() === text);
   const click = (text) => { const b = byLabel(text); if (!b) { fails.push("no checkbox " + text); return; } b.click(); };
-  const T = (en, de) => (lang === "de" ? de : en);
-  click(T("Profile buttons", "Profil-Schaltflächen"));
+  const setMode = (mode) => { const s = editor.querySelector("select"); s.value = mode; s.dispatchEvent(new Event("change")); };
+  // full: switch off away, season and legend, pick two rooms, hide the title
+  click(T("Away", "Abwesenheit"));
+  click(T("Heating season", "Heizperiode"));
   click(T("Colour legend", "Farblegende"));
   click("Living room"); click("Kitchen");
   click(T("Show title", "Titel anzeigen"));
-  expect(config.show_profiles === false && config.show_legend === false && config.show_title === false, "flags written: " + JSON.stringify(config));
-  expect(!("show_away" in config) && !("show_rooms" in config), "defaults not written: " + JSON.stringify(config));
+  expect(config.show_away === false && config.show_season === false && config.show_legend === false && config.show_title === false, "flags written: " + JSON.stringify(config));
+  expect(!("show_warnings" in config) && !("mode" in config), "defaults not written: " + JSON.stringify(config));
   expect(JSON.stringify(config.rooms) === '["sensor.room_living","sensor.room_kitchen"]', "rooms in pick order: " + JSON.stringify(config.rooms));
-  expect(!vis('[data-ref="profiles"]') && !vis('[data-ref="legend"]') && vis('[data-ref="awayRow"]'), "sections hidden");
+  expect(!vis('[data-ref="awayRow"]') && !vis('[data-ref="seasonHead"]') && !vis('[data-ref="legend"]') && vis('[data-ref="profiles"]'), "sections really hidden");
+  expect(!vis('[data-ref="head"]'), "no title and no season: header gone");
   expect(names().join() === "Living room,Kitchen", "room filter keeps config order: " + names());
-  expect(!card.shadowRoot.querySelector("h2:not([data-ref])"), "title hidden");
-  expect(card.getCardSize() === 4, "card size " + card.getCardSize());
-  // untick all rooms again -> key removed, all rooms back; hide the room table
   click("Living room"); click("Kitchen");
   expect(!("rooms" in config) && names().length === 3, "empty room list = all rooms");
-  click(T("Room table", "Raumtabelle"));
-  expect(!vis('[data-ref="table"]') && !vis('[data-ref="roomsTitle"]') && !vis('[data-ref="legend"]') && vis('[data-ref="resetAll"]'), "room table hidden, reset stays");
+  // profiles mode: only tiles; the editor shows profile choices and no switches
+  setMode("profiles");
+  expect(config.mode === "profiles", "mode written");
+  expect(vis('[data-ref="profiles"]') && !vis('[data-ref="warn"]') && !vis('[data-ref="list"]') && !vis('[data-ref="resetRow"]') && !vis('[data-ref="awayRow"]'), "profiles mode shows only tiles");
+  expect(!byLabel("Living room") && !byLabel(T("Warnings", "Warnungen")) && !!byLabel("Working"), "profiles editor fields");
+  click("Eco"); click("Home");
+  expect(JSON.stringify(config.profiles) === '["Eco","Home"]' && tiles().join() === "Home,Eco", "profile filter: " + tiles());
+  expect(card.getCardSize() === 1, "card size " + card.getCardSize());
+  // rooms mode: no profiles, no away
+  setMode("rooms");
+  expect(!vis('[data-ref="profiles"]') && !vis('[data-ref="awayRow"]') && vis('[data-ref="list"]') && vis('[data-ref="warn"]') && vis('[data-ref="resetRow"]'), "rooms mode");
+  expect(!byLabel("Working") && !!byLabel("Kitchen"), "rooms editor fields");
   // legacy config: empty title hides it
   show({ title: "" });
   expect(!card.shadowRoot.querySelector("h2:not([data-ref])"), "empty title hidden");
@@ -115,7 +129,8 @@ if (params.get("check")) {
   expect(!!form, "uses ha-form when defined");
   const roomField = form.schema.find((f) => f.name === "rooms");
   expect(roomField.selector.select.options.map((o) => o.value).join() === "sensor.room_bedroom,sensor.room_kitchen,sensor.room_living,sensor.room_gone", "room options incl. missing: " + JSON.stringify(roomField.selector.select.options));
-  expect(form.data.title === "Heizung" && form.data.show_rooms === true, "form data");
+  expect(form.schema.find((f) => f.name === "profiles")?.selector.select.options.map((o) => o.value).join() === "Home,Working,Eco", "profile options");
+  expect(form.data.title === "Heizung" && form.data.show_rooms === true && form.data.mode === "full", "form data");
   expect(form.computeLabel({ name: "show_reset" }) === T("Button: reset manual changes and holds", "Schaltfläche: manuelle Änderungen und Halten zurücksetzen"), "labels translated");
   form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...form.data, show_warnings: false, rooms: [] } } }));
   expect(got && got.show_warnings === false && !("rooms" in got) && got.title === "Heizung", "ha-form change: " + JSON.stringify(got));

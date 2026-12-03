@@ -1,4 +1,5 @@
 // Shared helpers for the Thermoplan card and panel (no build step, no dependencies).
+import { visibleProfiles } from "./thermoplan-card-config.js";
 
 const STRINGS = {
   en: {
@@ -115,6 +116,7 @@ export function discover(hass) {
 
 export const STYLE = `
   :host { display: block; }
+  [hidden] { display: none !important; }
   ha-card, .wrap { padding: 16px; }
   .wrap { background: var(--card-background-color, #fff); color: var(--primary-text-color); }
   h2 { margin: 0 0 12px; font-size: 1.1em; font-weight: 500; }
@@ -168,18 +170,39 @@ export const STYLE = `
   .legend { color: var(--secondary-text-color); font-size: 0.8em; margin-top: 10px; }
   .mini { padding: 2px 8px; font-size: 0.8em; margin-left: 6px; }
   .empty { color: var(--secondary-text-color); padding: 8px 0; }
+  .head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 12px; }
+  .head h2 { margin: 0; flex: 1; min-width: 0; }
+  .head .badge:first-child { margin-left: auto; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-bottom: 12px; }
+  .tile { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 10px; border: 0; border-radius: 10px;
+    background: var(--secondary-background-color); color: var(--primary-text-color); font: inherit; font-size: 0.95em;
+    text-align: left; line-height: 1.2; cursor: pointer; overflow-wrap: anywhere; }
+  .tile ha-icon { --mdc-icon-size: 20px; flex: none; color: var(--secondary-text-color); }
+  .tile.active { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .tile.active ha-icon { color: inherit; }
+  .roomlist .room { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--divider-color); }
+  .roomlist .name { flex: 1; min-width: 0; }
+  .roomlist .name > div:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .roomlist .sub { font-size: 0.85em; color: var(--secondary-text-color); }
+  .roomlist .status { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; }
+  .roomlist .status .mini { margin-left: 0; }
+  .roomlist .cur { font-size: 1.15em; font-weight: 500; min-width: 64px; text-align: right; white-space: nowrap; }
 `;
 
 // Build the overview DOM once and return an update(hass) function.
-// ``show`` hides sections (profiles, away, warnings, rooms, legend, reset: false = hidden); ``rooms`` limits
-// the table to these room target sensors, in this order (empty = all rooms).
-export function mountOverview(root, getHass, { showTitle = true, title = "Thermoplan", show = {}, rooms: onlyRooms = [] } = {}) {
+// ``show`` hides sections (profiles, away, season, warnings, rooms, legend, reset: false = hidden); ``rooms`` limits
+// the rooms to these room target sensors, in this order (empty = all rooms); ``profiles`` limits the profile
+// buttons (empty = all). ``compact`` (the card) shows profiles as tiles and rooms as two-line rows instead of
+// chips and a table, so it fits a dashboard column.
+export function mountOverview(root, getHass, {
+  showTitle = true, title = "Thermoplan", show = {}, rooms: onlyRooms = [], profiles: onlyProfiles = [], compact = false,
+} = {}) {
   const visible = (key) => show[key] !== false;
   root.innerHTML = `
-    ${showTitle ? `<h2></h2>` : ""}
+    <div class="head" data-ref="head">${showTitle ? `<h2></h2>` : ""}<span class="badge" data-ref="seasonHead"></span></div>
     <div class="empty" data-ref="missing" hidden></div>
     <div class="warnbox" data-ref="warn" hidden></div>
-    <div class="row" data-ref="profiles"></div>
+    <div class="${compact ? "tiles" : "row"}" data-ref="profiles"></div>
     <div class="row away" data-ref="awayRow">
       <label class="field"><span data-ref="untilLabel"></span>
         <input class="away-input wide" type="date" data-ref="untilInput" /></label>
@@ -190,18 +213,17 @@ export function mountOverview(root, getHass, { showTitle = true, title = "Thermo
       <span class="badge" data-ref="awayInfo" style="color:var(--warning-color,#ef6c00)"></span>
     </div>
     <h2 data-ref="roomsTitle"></h2>
-    <table data-ref="table"><thead data-ref="head"></thead><tbody data-ref="rooms"></tbody></table>
+    <table data-ref="table"><thead data-ref="tableHead"></thead><tbody data-ref="rooms"></tbody></table>
+    <div class="roomlist" data-ref="list"></div>
     <div class="legend" data-ref="legend"></div>
-    <div class="row" style="margin-top:12px"><button class="btn secondary" data-ref="resetAll"></button></div>
+    <div class="row" style="margin-top:12px" data-ref="resetRow"><button class="btn secondary" data-ref="resetAll"></button></div>
   `;
   const ref = (name) => root.querySelector(`[data-ref="${name}"]`);
-  const el = {
-    missing: ref("missing"), profiles: ref("profiles"), awayRow: ref("awayRow"),
-    awayLabel: ref("awayLabel"), awayInput: ref("awayInput"), untilLabel: ref("untilLabel"),
-    untilInput: ref("untilInput"), awayBack: ref("awayBack"), awayInfo: ref("awayInfo"), season: ref("season"), roomsTitle: ref("roomsTitle"),
-    rooms: ref("rooms"), head: ref("head"), resetAll: ref("resetAll"), legend: ref("legend"), warn: ref("warn"), table: ref("table"),
-  };
-  if (showTitle) root.querySelector("h2").textContent = title;
+  const el = Object.fromEntries([
+    "missing", "profiles", "awayRow", "awayLabel", "awayInput", "untilLabel", "untilInput", "awayBack", "awayInfo",
+    "season", "seasonHead", "head", "roomsTitle", "rooms", "tableHead", "list", "resetAll", "resetRow", "legend", "warn", "table",
+  ].map((name) => [name, ref(name)]));
+  if (showTitle) el.head.querySelector("h2").textContent = title;
 
   let entities = discover(getHass());
   // Inputs are applied on change, and are not overwritten from state while being edited.
@@ -228,6 +250,14 @@ export function mountOverview(root, getHass, { showTitle = true, title = "Thermo
     if (entities.away) getHass().callService("number", "set_value", { entity_id: entities.away, value: 0 });
   });
 
+  const profileButton = (hass, option, active) => {
+    const pick = () => hass.callService("select", "select_option", { entity_id: entities.profile, option });
+    if (!compact) return h("button", { class: "chip" + (active ? " active" : ""), onclick: pick }, option);
+    const icon = /^(off|aus)$/i.test(option.trim()) ? "mdi:power" : active ? "mdi:radiator" : "mdi:radiator-disabled";
+    return h("button", { class: "tile" + (active ? " active" : ""), title: option, onclick: pick },
+      h("ha-icon", { icon }), h("span", {}, option));
+  };
+
   return function update(hass) {
     entities = discover(hass);
     if (onlyRooms?.length) {
@@ -240,20 +270,12 @@ export function mountOverview(root, getHass, { showTitle = true, title = "Thermo
 
     // Profiles
     const profileState = entities.profile && hass.states[entities.profile];
-    const options = profileState?.attributes?.options || [];
+    const options = visibleProfiles(profileState?.attributes?.options || [], onlyProfiles);
     el.profiles.hidden = !options.length || !visible("profiles");
     const sig = options.join("|") + "#" + (profileState?.state ?? "");
     if (el.profiles.dataset.sig !== sig) {
       el.profiles.dataset.sig = sig;
-      el.profiles.replaceChildren(...options.map((option) => {
-        const b = document.createElement("button");
-        b.className = "chip" + (option === profileState.state ? " active" : "");
-        b.textContent = option;
-        b.addEventListener("click", () => hass.callService("select", "select_option", {
-          entity_id: entities.profile, option,
-        }));
-        return b;
-      }));
+      el.profiles.replaceChildren(...options.map((option) => profileButton(hass, option, option === profileState.state)));
     }
 
     // Away + season
@@ -269,8 +291,13 @@ export function mountOverview(root, getHass, { showTitle = true, title = "Thermo
       el.untilInput.value = /^\d{4}-\d{2}-\d{2}$/.test(until.state) ? until.state : today;
     }
     const season = entities.season && hass.states[entities.season];
-    el.season.textContent = season ? tr(hass, season.state === "on" ? "season_on" : "season_off") : "";
-    el.season.classList.toggle("on", season?.state === "on");
+    // the card shows the season next to the title, the panel in the away row
+    const seasonEl = compact ? el.seasonHead : el.season;
+    (compact ? el.season : el.seasonHead).hidden = true;
+    seasonEl.textContent = season ? tr(hass, season.state === "on" ? "season_on" : "season_off") : "";
+    seasonEl.classList.toggle("on", season?.state === "on");
+    seasonEl.hidden = !season || !visible("season");
+    el.head.hidden = !showTitle && el.seasonHead.hidden;
     const awayState = entities.awayActive && hass.states[entities.awayActive];
     const info = awayState?.state === "on" ? awayState.attributes : null;
     el.awayInfo.textContent = info
@@ -279,98 +306,101 @@ export function mountOverview(root, getHass, { showTitle = true, title = "Thermo
 
     // Rooms
     el.roomsTitle.textContent = tr(hass, "rooms");
-    el.roomsTitle.hidden = (!entities.rooms.length && !!missing) || !visible("rooms");
+    el.roomsTitle.hidden = compact || (!entities.rooms.length && !!missing) || !visible("rooms");
     const problem = entities.problem && hass.states[entities.problem];
     const warnings = problem?.state === "on" ? (problem.attributes.warnings || []) : [];
     el.warn.hidden = !warnings.length || !visible("warnings");
     el.warn.replaceChildren(...warnings.map((text) => Object.assign(document.createElement("div"), { textContent: "⚠ " + text })));
     el.resetAll.textContent = tr(hass, "reset_all");
     el.legend.textContent = entities.rooms.length ? tr(hass, "legend_overview") : "";
-    el.legend.hidden = !visible("legend") || !visible("rooms");
-    el.resetAll.hidden = !entities.clearAll || !entities.rooms.length || !visible("reset");
-    el.table.hidden = !visible("rooms");
-    el.head.replaceChildren(...(entities.rooms.length ? [(() => {
-      const row = document.createElement("tr");
-      for (const key of ["rooms", "col_current", "col_set", "col_plan", "col_status"]) {
-        const th = document.createElement("th");
-        th.textContent = key === "rooms" ? "" : tr(hass, key);
-        if (key === "col_status") th.style.textAlign = "left";
-        row.append(th);
-      }
-      return row;
-    })()] : []));
-    const fmt = (value) => (value === null || value === undefined || Number.isNaN(Number(value)) ? "–" : `${Number(value).toFixed(1)} °C`);
-    el.rooms.replaceChildren(...(entities.rooms.length ? entities.rooms.map((room) => {
-      const state = hass.states[room.entityId];
-      const attrs = state?.attributes || {};
-      const climate = attrs.climate_entity && hass.states[attrs.climate_entity];
-      const reason = attrs.reason;
-      const row = document.createElement("tr");
-      row.innerHTML = `<td></td><td class="temp"></td><td></td><td></td><td class="status"></td>`;
-      row.children[1].dataset.label = tr(hass, "col_current");
-      row.children[2].dataset.label = tr(hass, "col_set");
-      row.children[3].dataset.label = tr(hass, "col_plan");
-      row.children[0].textContent = room.name;
-      const n = (v) => (v === null || v === undefined || v === "" || Number.isNaN(Number(v)) ? null : Number(v));
-      const cur = n(attrs.room_temperature ?? climate?.attributes?.current_temperature);
-      const setp = climate && climate.state !== "off" ? n(climate.attributes.temperature) : null;
-      const plan = n(attrs.schedule_target);
-      const TH = 0.5;
-      // current temperature against the plan: colour
-      row.children[1].textContent = fmt(cur);
-      if (cur !== null && plan !== null) row.children[1].classList.add(cur < plan - TH ? "t-cold" : cur > plan + TH ? "t-warm" : "t-ok");
-      // thermostat and plan against the current temperature: should it heat?
-      const withArrow = (cell, value, text) => {
-        cell.textContent = "";
-        if (value !== null && cur !== null && value > cur + TH) cell.append(Object.assign(document.createElement("span"), { className: "arrow up", textContent: "▲", title: tr(hass, "arrow_up") }));
-        else if (value !== null && cur !== null && value < cur - TH) cell.append(Object.assign(document.createElement("span"), { className: "arrow down", textContent: "▼", title: tr(hass, "arrow_down") }));
-        cell.append(text);
-      };
-      withArrow(row.children[2], setp, !climate ? "–" : climate.state === "off" ? tr(hass, "off") : fmt(setp));
-      if (attrs.real_target !== null && attrs.real_target !== undefined) {
-        const real = document.createElement("span");
-        real.className = "muted"; real.title = tr(hass, "real_title");
-        real.textContent = ` (${tr(hass, "real_short")} ${fmt(attrs.real_target)})`;
-        row.children[2].append(real);
-      }
-      withArrow(row.children[3], plan, plan === null ? tr(hass, "off") : fmt(plan));
-      const pill = document.createElement("span");
-      pill.className = "pill" + (reason === "override" ? " warn" : reason === "schedule" || reason === "default" ? " ok" : "");
-      pill.textContent = reason ? tr(hass, reason === "away" ? "away_reason" : reason) : "";
-      if (reason === "hold" && attrs.hold_until) {
-        pill.className = "pill hold";
-        pill.textContent = `${tr(hass, "hold")} ${attrs.hold_text || ""} ${tr(hass, "until")} ${new Date(attrs.hold_until).toLocaleTimeString(hass.language, { hour: "2-digit", minute: "2-digit" })}`;
-      }
-      row.children[4].append(pill);
-      if (reason === "hold") {
-        const cancel = document.createElement("button");
-        cancel.className = "btn secondary mini";
-        cancel.textContent = tr(hass, "hold_cancel_btn");
-        cancel.addEventListener("click", () => hass.callService("thermoplan", "cancel_hold", { rooms: [room.name] }));
-        row.children[4].append(cancel);
-      } else if (attrs.boost_enabled) {
-        const boost = document.createElement("button");
-        boost.className = "btn secondary mini";
-        boost.textContent = tr(hass, "boost_btn");
-        boost.title = tr(hass, "boost_title");
-        boost.addEventListener("click", () => hass.callService("thermoplan", "boost", { rooms: [room.name] }));
-        row.children[4].append(boost);
-      }
-      if (reason === "override" && room.button) {
-        const btn = document.createElement("button");
-        btn.className = "btn secondary mini";
-        btn.textContent = tr(hass, "reset_override");
-        btn.addEventListener("click", () => hass.callService("button", "press", { entity_id: room.button }));
-        row.children[4].append(btn);
-      }
-      return row;
-    }) : []));
-    if (!entities.rooms.length && !missing) {
-      const row = document.createElement("tr");
-      row.innerHTML = `<td class="empty"></td>`;
-      row.firstChild.textContent = tr(hass, "no_rooms");
-      el.rooms.replaceChildren(row);
+    el.legend.hidden = !visible("legend") || !visible("rooms") || !entities.rooms.length;
+    el.resetRow.hidden = !entities.clearAll || !entities.rooms.length || !visible("reset");
+    el.table.hidden = compact || !visible("rooms");
+    el.list.hidden = !compact || !visible("rooms");
+    const rooms = entities.rooms.map((room) => roomView(hass, room));
+    if (compact) {
+      el.list.replaceChildren(...rooms.map((v) => h("div", { class: "room" },
+        h("div", { class: "name" }, h("div", {}, v.room.name), h("div", { class: "sub" }, ...v.target)),
+        h("div", { class: "status" }, ...v.status),
+        h("div", { class: "cur " + v.curClass }, v.curText))));
+      if (!entities.rooms.length && !missing) el.list.replaceChildren(h("div", { class: "empty" }, tr(hass, "no_rooms")));
+      return;
     }
+    el.tableHead.replaceChildren(...(entities.rooms.length ? [h("tr", {},
+      ...["rooms", "col_current", "col_set", "col_plan", "col_status"].map((key) => {
+        const th = h("th", {}, key === "rooms" ? "" : tr(hass, key));
+        if (key === "col_status") th.style.textAlign = "left";
+        return th;
+      }))] : []));
+    el.rooms.replaceChildren(...rooms.map((v) => {
+      const cell = (label, cls, ...children) => {
+        const td = h("td", { class: cls || "" }, ...children);
+        if (label) td.dataset.label = tr(hass, label);
+        return td;
+      };
+      return h("tr", {},
+        cell(null, "", v.room.name),
+        cell("col_current", "temp " + v.curClass, v.curText),
+        cell("col_set", "", ...v.thermostat),
+        cell("col_plan", "", ...v.plan),
+        cell(null, "status", ...v.status));
+    }));
+    if (!entities.rooms.length && !missing) el.rooms.replaceChildren(h("tr", {}, h("td", { class: "empty" }, tr(hass, "no_rooms"))));
+  };
+}
+
+// Everything shown for one room, as DOM pieces for the table row (panel) or the compact row (card).
+function roomView(hass, room) {
+  const state = hass.states[room.entityId];
+  const attrs = state?.attributes || {};
+  const climate = attrs.climate_entity && hass.states[attrs.climate_entity];
+  const reason = attrs.reason;
+  const TH = 0.5;
+  const fmt = (value) => (value === null || value === undefined || Number.isNaN(Number(value)) ? "–" : `${Number(value).toFixed(1)} °C`);
+  const n = (v) => (v === null || v === undefined || v === "" || Number.isNaN(Number(v)) ? null : Number(v));
+  const cur = n(attrs.room_temperature ?? climate?.attributes?.current_temperature);
+  const setp = climate && climate.state !== "off" ? n(climate.attributes.temperature) : null;
+  const plan = n(attrs.schedule_target);
+  // current temperature against the plan: colour; thermostat and plan against the current temperature: should it heat?
+  const curClass = cur !== null && plan !== null ? (cur < plan - TH ? "t-cold" : cur > plan + TH ? "t-warm" : "t-ok") : "";
+  const arrow = (value) => {
+    if (value === null || cur === null) return [];
+    if (value > cur + TH) return [h("span", { class: "arrow up", title: tr(hass, "arrow_up") }, "▲")];
+    if (value < cur - TH) return [h("span", { class: "arrow down", title: tr(hass, "arrow_down") }, "▼")];
+    return [];
+  };
+  const setText = !climate ? "–" : climate.state === "off" ? tr(hass, "off") : fmt(setp);
+  const real = attrs.real_target !== null && attrs.real_target !== undefined
+    ? [h("span", { class: "muted", title: tr(hass, "real_title") }, ` (${tr(hass, "real_short")} ${fmt(attrs.real_target)})`)]
+    : [];
+  const planText = plan === null ? tr(hass, "off") : fmt(plan);
+  // compact: thermostat target, the plan only when it differs, and the real thermostat
+  const target = [...arrow(setp), setText];
+  if (climate && planText !== setText) target.push(h("span", { class: "muted" }, ` · ${tr(hass, "col_plan")} ${planText}`));
+  target.push(...real);
+
+  let pill;
+  if (reason === "hold" && attrs.hold_until) {
+    pill = h("span", { class: "pill hold" },
+      `${tr(hass, "hold")} ${attrs.hold_text || ""} ${tr(hass, "until")} ${new Date(attrs.hold_until).toLocaleTimeString(hass.language, { hour: "2-digit", minute: "2-digit" })}`);
+  } else {
+    pill = h("span", { class: "pill" + (reason === "override" ? " warn" : reason === "schedule" || reason === "default" ? " ok" : "") },
+      reason ? tr(hass, reason === "away" ? "away_reason" : reason) : "");
+  }
+  const status = [pill];
+  const mini = (text, onclick, title) => h("button", { class: "btn secondary mini", title, onclick }, text);
+  if (reason === "hold") {
+    status.push(mini(tr(hass, "hold_cancel_btn"), () => hass.callService("thermoplan", "cancel_hold", { rooms: [room.name] })));
+  } else if (attrs.boost_enabled) {
+    status.push(mini(tr(hass, "boost_btn"), () => hass.callService("thermoplan", "boost", { rooms: [room.name] }), tr(hass, "boost_title")));
+  }
+  if (reason === "override" && room.button) {
+    status.push(mini(tr(hass, "reset_override"), () => hass.callService("button", "press", { entity_id: room.button })));
+  }
+  return {
+    room, curClass, curText: fmt(cur), target, status,
+    thermostat: [...arrow(setp), setText, ...real],
+    plan: [...arrow(plan), planText],
   };
 }
 
