@@ -1,11 +1,11 @@
 // Settings and Schedy import tabs.
 import { addStrings, h, errText } from "./thermoplan-common.js";
+import { seasonPicker } from "./thermoplan-season.js";
 
 addStrings(
   {
     tab_settings: "Settings", tab_import: "Import / Export",
     season: "Heating season", season_help: "Outside this period all rooms stay off.",
-    season_start: "Start", season_end: "End", day: "Day", month: "Month",
     away: "Away", away_help: "Set \"Away until\" or \"Days away\" on the Overview. While away, rooms follow the profile below, or stay off.",
     away_reset: "Heating resumes at", away_reset_help: "Time of day on the return date.",
     away_profile: "Profile while away", away_profile_help: "e.g. a basic-warmth profile. \"All off\" switches every room off.",
@@ -58,7 +58,6 @@ addStrings(
   {
     tab_settings: "Einstellungen", tab_import: "Import / Export",
     season: "Heizperiode", season_help: "Außerhalb dieses Zeitraums bleiben alle Räume aus.",
-    season_start: "Beginn", season_end: "Ende", day: "Tag", month: "Monat",
     away: "Abwesenheit", away_help: "\"Abwesend bis\" oder \"Tage abwesend\" in der Übersicht setzen. Während der Abwesenheit gilt das Profil unten oder alles bleibt aus.",
     away_reset: "Heizen startet wieder um", away_reset_help: "Uhrzeit am Rückkehrtag.",
     away_profile: "Profil bei Abwesenheit", away_profile_help: "z. B. ein Grundwärme-Profil. \"Alles aus\" schaltet jeden Raum aus.",
@@ -168,10 +167,6 @@ export const SETTINGS_STYLE = `
 `;
 
 const lang = (hass) => ((hass?.language || "en").startsWith("de") ? "de" : "en");
-
-function monthName(hass, month) {
-  return new Intl.DateTimeFormat(lang(hass), { month: "long" }).format(new Date(2000, month - 1, 1));
-}
 
 function entityIds(hass, prefix, filter = () => true) {
   const prefixes = Array.isArray(prefix) ? prefix : [prefix];
@@ -325,16 +320,14 @@ export function renderSettings({ state, T, call, getHass, render }) {
 
   const num = (get, set, attrs = {}) => h("input", { type: "number", value: get() ?? "", ...attrs,
     onchange: (ev) => set(ev.target.value === "" ? null : Number(ev.target.value)) });
-  const monthSelect = (get, set) => h("select", { class: "short", onchange: (ev) => { set(Number(ev.target.value)); render(); } },
-    ...Array.from({ length: 12 }, (_, i) => h("option", { value: i + 1, selected: get() === i + 1 }, monthName(hass, i + 1))));
-  const dateControl = (pair) => [
-    num(() => pair[1], (v) => { pair[1] = v; render(); }, { min: 1, max: 31, style: "width:64px" }),
-    monthSelect(() => pair[0], (v) => { pair[0] = v; }),
-  ];
-
-  const seasonCard = card(T("season"), T("season_help"),
-    fieldRow(T("season_start"), null, dateControl(s.season_start)),
-    fieldRow(T("season_end"), null, dateControl(s.season_end)));
+  // month strip with handles; changes go into the draft and are saved with the tab
+  const season = seasonPicker({
+    expanded: true,
+    onChange: (start, end) => { s.season_start = start; s.season_end = end; render(); },
+  });
+  season.update(hass, { start: s.season_start, end: s.season_end });
+  season.el.querySelector(".season-head b").textContent = ""; // the card title says it already
+  const seasonCard = card(T("season"), T("season_help"), season.el);
 
   const awayCard = card(T("away"), T("away_help"),
     fieldRow(T("away_reset"), T("away_reset_help"), h("input", { type: "time", value: (s.away_reset_time || "13:00").slice(0, 5),

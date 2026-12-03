@@ -2,7 +2,7 @@ import json
 from datetime import date
 
 from custom_components.thermoplan.engine.schedule import Block, Schedule
-from custom_components.thermoplan.engine.season import in_season
+from custom_components.thermoplan.engine.season import in_season, valid_month_day
 from custom_components.thermoplan.model import (
     PresenceRule,
     StoreData,
@@ -59,3 +59,9 @@ def test_entity_references_skip_switched_off_features():
         ("thermostat", "climate.a", "Bad"), ("thermostat", "climate.b", "Bad"),
         ("window_sensor", "binary_sensor.w", "Bad"), ("room_outdoor_sensor", "sensor.out", "Bad"),
     }
+
+
+def test_valid_month_day():
+    assert valid_month_day((2, 29)) and valid_month_day([12, 31]) and valid_month_day((1, 1))
+    for bad in ((2, 30), (4, 31), (13, 1), (0, 5), (1, 0), (True, 1), (1.0, 1), "10-01", None, (1,), (1, 2, 3)):
+        assert not valid_month_day(bad), bad

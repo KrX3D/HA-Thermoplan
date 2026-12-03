@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from types import MappingProxyType
 from typing import TYPE_CHECKING
@@ -520,6 +520,19 @@ class Controller:
         self.log("Settings changed" + (": " + ", ".join(changed) if changed else " (nothing different)"))
         self.data.settings = settings
         await self._save_and_reload()
+
+    async def async_set_season(self, start: tuple[int, int], end: tuple[int, int]) -> None:
+        """Change only the heating season (from the card); saved and evaluated without a reload."""
+        old = self.data.settings
+        if (old.season_start, old.season_end) == (start, end):
+            return
+        self.log(
+            f"Heating season changed: {old.season_start[1]}.{old.season_start[0]}. - {old.season_end[1]}.{old.season_end[0]}."
+            f" -> {start[1]}.{start[0]}. - {end[1]}.{end[0]}."
+        )
+        self.data.settings = replace(old, season_start=start, season_end=end)
+        await self._store.async_save(self.data)
+        await self.async_evaluate()
 
     async def async_save_room(self, room_id: str | None, name: str, data: dict) -> str:
         """Create or update a room (a config subentry); the entry reloads afterwards."""

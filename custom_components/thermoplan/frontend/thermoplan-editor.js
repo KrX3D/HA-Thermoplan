@@ -1,6 +1,7 @@
 // Schedule, profile and plan editor (used by the panel).
 import { tr, addStrings, h, errText } from "./thermoplan-common.js";
 import { renderSettings, renderImport, SETTINGS_STYLE, saveBar, refreshSaveBars } from "./thermoplan-settings.js";
+import { SEASON_STYLE } from "./thermoplan-season.js";
 import { renderRooms } from "./thermoplan-rooms.js";
 import { renderLog, LOG_STYLE } from "./thermoplan-log.js";
 import { renderHistory, HISTORY_STYLE } from "./thermoplan-history.js";
@@ -42,7 +43,7 @@ addStrings(
   },
 );
 
-export const EDITOR_STYLE = SETTINGS_STYLE + LOG_STYLE + SCHEDULE_STYLE + HISTORY_STYLE + LEARNING_STYLE + `
+export const EDITOR_STYLE = SETTINGS_STYLE + SEASON_STYLE + LOG_STYLE + SCHEDULE_STYLE + HISTORY_STYLE + LEARNING_STYLE + `
   .tabs { display: flex; flex-wrap: wrap; gap: 0 4px; margin-bottom: 12px; border-bottom: 1px solid var(--divider-color); }
   .tab { padding: 10px 16px; cursor: pointer; background: none; border: none; font: inherit;
     color: var(--secondary-text-color); border-bottom: 2px solid transparent; }

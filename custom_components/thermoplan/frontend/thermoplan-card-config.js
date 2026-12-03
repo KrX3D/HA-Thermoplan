@@ -89,6 +89,7 @@ export function cardSize(config, roomCount, profileCount) {
   const rooms = o.rooms.length || roomCount;
   let size = o.showTitle ? 1 : 0;
   if (o.show.profiles && profileCount) size += 1; // the dropdown
+  if (o.show.season) size += 1; // month strip
   if (o.show.away) size += 1;
   if (o.show.rooms) size += rooms;
   return Math.max(1, size);

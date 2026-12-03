@@ -1,4 +1,5 @@
 import { STYLE, addStrings, discover, mountOverview, tr } from "./thermoplan-common.js";
+import { SEASON_STYLE, seasonPicker } from "./thermoplan-season.js";
 import {
   MODES, SWITCHES, cardMode, cardSize, configFromData, editorData, overviewOptions, profileOptions, roomOptions,
 } from "./thermoplan-card-config.js";
@@ -30,9 +31,9 @@ class ThermoplanCard extends HTMLElement {
 
   setConfig(config) {
     this._config = config || {};
-    this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card><div class="body"></div></ha-card>`;
+    this.shadowRoot.innerHTML = `<style>${STYLE}${SEASON_STYLE}</style><ha-card><div class="body"></div></ha-card>`;
     this._body = this.shadowRoot.querySelector(".body");
-    this._update = mountOverview(this._body, () => this._hass, overviewOptions(this._config));
+    this._update = mountOverview(this._body, () => this._hass, { ...overviewOptions(this._config), season: seasonPicker });
     if (this._hass) this._update(this._hass);
   }
 

@@ -79,7 +79,7 @@ The panel is available in English and German (`docs/screenshots/*-de.png`). Scre
 - **Rooms**: add each thermostat (the Better Thermostat climate entity), its off behavior, override duration, optional window sensors and outdoor-cutoff scope.
 - **Schedules**: pick a temperature, then click or drag on a day bar to add a block; click a block to change its temperature; drag to move or resize. An end at or before the start continues on the next day (e.g. 22:00 to 01:00).
 - **Plans**: add profiles, then choose which schedule applies per room and profile.
-- **Settings**: heating season, away resume time and profile, person and presence rules, global outdoor cutoff.
+- **Settings**: heating season (drag the handles on the month strip or pick start and end), away resume time and profile, person and presence rules, global outdoor cutoff.
 - **Overview**: switch profile, set *Away until* (date) or *Days away*, see each room's target.
 
 ### Dashboard card
@@ -88,7 +88,7 @@ Add the **Thermoplan** card from the card picker. Pick a card type first; the ed
 
 - **Profile**: only the profile dropdown (no away, heating season or warnings). Optionally limit which profiles are shown.
 - **Rooms**: the rooms with temperature, target and status (Boost / Reset buttons), plus warnings, legend and reset button.
-- **Complete** (default): profiles, away, heating season, warnings and rooms; each part can be switched off.
+- **Complete** (default): profiles, away, heating season, warnings and rooms; each part can be switched off. The heating season is a month strip: drag its handles to change start or end, or tap it to show start and end and pick a month and day (administrators only; others only see it).
 
 In YAML:
 
@@ -100,7 +100,7 @@ profiles: [Heizen (Arbeiten), Aus]  # profiles to show; omit for all
 rooms: [sensor.living_room_target, sensor.kitchen_target]  # room target sensors; omit for all rooms
 show_title: true      # all show_* default to true; only used where the mode shows that part
 show_away: true       # away date/days
-show_season: true     # heating season badge next to the title
+show_season: true     # heating season month strip
 show_warnings: true
 show_legend: true
 show_reset: true      # "Reset manual changes and holds" button
@@ -141,7 +141,7 @@ If Better Thermostat switches a thermostat off because a window is open, Thermop
 | Entity | Purpose |
 |---|---|
 | `select` Profile | Active profile |
-| `binary_sensor` Heating season | On inside the heating season |
+| `binary_sensor` Heating season | On inside the heating season; attributes `start` and `end` (MM-DD) |
 | `date` Away until | Day you are back; heating resumes that day at the configured time |
 | `number` Away days | Days away; 0 = home |
 | `binary_sensor` Away | On while away; use it to trigger your own automations (lights, MQTT, vacuum, notifications) |

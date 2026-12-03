@@ -23,7 +23,11 @@
     },
     "binary_sensor": {
       "heating_season": {
-        "name": "Heating season"
+        "name": "Heating season",
+        "state_attributes": {
+          "start": { "name": "Start" },
+          "end": { "name": "End" }
+        }
       },
       "away": {
         "name": "Away"

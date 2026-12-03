@@ -1,5 +1,6 @@
 // Shared helpers for the Thermoplan card and panel (no build step, no dependencies).
 import { visibleProfiles } from "./thermoplan-card-config.js";
+import { parseMd } from "./thermoplan-season-logic.js";
 
 const STRINGS = {
   en: {
@@ -195,10 +196,12 @@ export const STYLE = `
 // Build the overview DOM once and return an update(hass) function.
 // ``show`` hides sections (profiles, away, season, warnings, rooms, legend, reset: false = hidden); ``rooms`` limits
 // the rooms to these room target sensors, in this order (empty = all rooms); ``profiles`` limits the profile
-// buttons (empty = all). ``compact`` (the card) shows profiles as a dropdown and rooms as two-line rows instead of
+// buttons (empty = all). ``season`` (card) is a factory for the heating season strip (thermoplan-season.js;
+// passed in to avoid an import cycle); without it the season is a badge. ``compact`` (the card) shows profiles as a dropdown and rooms as two-line rows instead of
 // chips and a table, so it fits a dashboard column.
 export function mountOverview(root, getHass, {
   showTitle = true, title = "Thermoplan", show = {}, rooms: onlyRooms = [], profiles: onlyProfiles = [], compact = false,
+  season: seasonFactory = null,
 } = {}) {
   const visible = (key) => show[key] !== false;
   root.innerHTML = `
@@ -206,6 +209,7 @@ export function mountOverview(root, getHass, {
     <div class="empty" data-ref="missing" hidden></div>
     <div class="warnbox" data-ref="warn" hidden></div>
     <div class="${compact ? "profiles" : "row"}" data-ref="profiles"></div>
+    <div data-ref="seasonSlot"></div>
     <div class="row away" data-ref="awayRow">
       <label class="field"><span data-ref="untilLabel"></span>
         <input class="away-input wide" type="date" data-ref="untilInput" /></label>
@@ -224,11 +228,15 @@ export function mountOverview(root, getHass, {
   const ref = (name) => root.querySelector(`[data-ref="${name}"]`);
   const el = Object.fromEntries([
     "missing", "profiles", "awayRow", "awayLabel", "awayInput", "untilLabel", "untilInput", "awayBack", "awayInfo",
-    "season", "seasonHead", "head", "roomsTitle", "rooms", "tableHead", "list", "resetAll", "resetRow", "legend", "warn", "table",
+    "season", "seasonHead", "seasonSlot", "head", "roomsTitle", "rooms", "tableHead", "list", "resetAll", "resetRow", "legend", "warn", "table",
   ].map((name) => [name, ref(name)]));
   if (showTitle) el.head.querySelector("h2").textContent = title;
 
   let entities = discover(getHass());
+  const picker = seasonFactory ? seasonFactory({
+    onChange: (start, end) => getHass().callWS({ type: "thermoplan/set_season", start, end }),
+  }) : null;
+  if (picker) el.seasonSlot.append(picker.el);
   // Inputs are applied on change, and are not overwritten from state while being edited.
   const editing = new Set();
   for (const input of [el.awayInput, el.untilInput]) {
@@ -298,12 +306,18 @@ export function mountOverview(root, getHass, {
       el.untilInput.value = /^\d{4}-\d{2}-\d{2}$/.test(until.state) ? until.state : today;
     }
     const season = entities.season && hass.states[entities.season];
-    // the card shows the season next to the title, the panel in the away row
+    // the card shows the month strip (or, with an older backend without start/end, a badge next to the title);
+    // the panel shows a badge in the away row
+    const start = parseMd(season?.attributes?.start);
+    const end = parseMd(season?.attributes?.end);
+    const strip = !!(picker && start && end);
+    el.seasonSlot.hidden = !strip || !visible("season");
+    if (strip && visible("season")) picker.update(hass, { start, end, readOnly: !hass.user?.is_admin });
     const seasonEl = compact ? el.seasonHead : el.season;
     (compact ? el.season : el.seasonHead).hidden = true;
     seasonEl.textContent = season ? tr(hass, season.state === "on" ? "season_on" : "season_off") : "";
     seasonEl.classList.toggle("on", season?.state === "on");
-    seasonEl.hidden = !season || !visible("season");
+    seasonEl.hidden = !season || !visible("season") || strip;
     el.head.hidden = !showTitle && el.seasonHead.hidden;
     const awayState = entities.awayActive && hass.states[entities.awayActive];
     const info = awayState?.state === "on" ? awayState.attributes : null;

@@ -49,7 +49,7 @@ describe("card modes", () => {
     assert.equal(cardSize({ mode: "profiles" }, 5, 6), 2); // title + dropdown
     assert.equal(cardSize({ mode: "profiles", title: "" }, 5, 6), 1);
     assert.equal(cardSize({ mode: "rooms" }, 5, 6), 6);
-    assert.equal(cardSize({}, 5, 6), 8); // title, dropdown, away row, 5 rooms
+    assert.equal(cardSize({}, 5, 6), 9); // title, dropdown, season strip, away row, 5 rooms
   });
 });
 
