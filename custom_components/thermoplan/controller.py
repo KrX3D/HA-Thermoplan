@@ -956,12 +956,13 @@ class Controller:
                 self.log("Window open (reported by the thermostat); warnings and learning paused" if window
                          else "Window closed (reported by the thermostat)", room.name)
             rt.device_window = window
-            # not reaching the target
+            # not reaching the target; preheating raises the target before its block starts,
+            # so the clock only starts with the block itself
             current = self.room_temperature(room)
             target = rt.decision.target if rt.decision is not None and not rt.decision.hold else None
             if (
                 current is not None and target is not None and state.state != STATE_OFF
-                and not window and current < target - 1.0
+                and not window and rt.learning != "preheat" and current < target - 1.0
             ):
                 rt.unreach_since = rt.unreach_since or now
                 hours = (now - rt.unreach_since).total_seconds() / 3600
@@ -985,15 +986,18 @@ class Controller:
                         active[f"{room.id}:mismatch"] = f"{room.name}: the real thermostat differs by {gap:g} °C from the room thermostat"
                 else:
                     rt.mismatch_since = None
-        for key, text in active.items():
-            if key not in self.warnings:
-                self.log(f"Warning: {text}", level=logging.WARNING, kind="warning")
-                if cfg["notify"]:
-                    await self.async_notify("Thermoplan", text)
-        for key, text in self.warnings.items():
+        # swap before awaiting the notifications: an evaluation running meanwhile must see the new
+        # set, or it raises (and notifies) the same warning a second time
+        previous, self.warnings = self.warnings, active
+        for key, text in previous.items():
             if key not in active:
                 self.log(f"Resolved: {text}", kind="warning")
-        self.warnings = active
+        raised = [text for key, text in active.items() if key not in previous]
+        for text in raised:
+            self.log(f"Warning: {text}", level=logging.WARNING, kind="warning")
+        if cfg["notify"]:
+            for text in raised:
+                await self.async_notify("Thermoplan", text)
 
     def _check_missing(self, now: datetime) -> None:
         """A Repairs issue for every configured entity that no longer exists (renamed or deleted).

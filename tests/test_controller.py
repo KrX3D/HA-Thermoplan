@@ -474,6 +474,49 @@ async def test_warning_when_the_target_is_not_reached_and_it_clears(hass, hass_s
     assert any(e["message"].startswith("Resolved") for e in controller.events)
 
 
+async def test_no_not_reached_warning_while_preheating(hass, hass_storage):
+    from datetime import timedelta
+
+    from custom_components.thermoplan.controller import local_now
+
+    controller, room_id, _ = await _learning_setup(
+        hass, hass_storage, 17.0, lambda m: [(0, m + 30, 18.0), (m + 30, 1440, 21.0)]
+    )
+    rt = controller.runtime[room_id]
+    assert rt.learning == "preheat"  # target 21 °C already, the block starts in 30 min
+    rt.unreach_since = local_now() - timedelta(hours=4)
+    await controller.async_evaluate()
+    assert f"{room_id}:unreachable" not in controller.warnings
+    assert rt.unreach_since is None  # the clock starts with the block, not with preheating
+
+
+async def test_a_warning_is_raised_and_notified_once_when_evaluations_overlap(hass, hass_storage):
+    import asyncio
+    from datetime import timedelta
+
+    from custom_components.thermoplan.controller import local_now
+
+    hass.states.async_set(ROOM, "heat", {"temperature": 21, "current_temperature": 15})
+    async_mock_service(hass, "climate", "set_temperature")
+    entry = await _setup(hass, hass_storage)
+    controller = entry.runtime_data
+    room_id = next(iter(controller.rooms))
+    controller.data.room_plans[room_id] = {"Home": "s"}
+    controller.data.settings.features["warnings"] = {"enabled": True, "notify": True}
+    sent = []
+
+    async def slow_notify(title, message):
+        await asyncio.sleep(0.01)  # a real notify service call yields to the event loop
+        sent.append(message)
+
+    controller.async_notify = slow_notify
+    await controller.async_evaluate()
+    controller.runtime[room_id].unreach_since = local_now() - timedelta(hours=4)
+    await asyncio.gather(controller.async_evaluate(), controller.async_evaluate())
+    assert len(sent) == 1
+    assert sum(1 for e in controller.events if e["message"].startswith("Warning:")) == 1
+
+
 async def test_warnings_can_be_switched_off(hass, hass_storage):
     from datetime import timedelta
 
