@@ -78,10 +78,15 @@ if (params.get("check")) {
   // really rendered (CSS display), not just the hidden property: a `display` rule used to beat `hidden`
   const vis = (sel) => { const el = card.shadowRoot.querySelector(sel); return !!el && el.getClientRects().length > 0; };
   const names = () => [...card.shadowRoot.querySelectorAll(".roomlist .room .name > div:first-child")].map((d) => d.textContent);
-  const tiles = () => [...card.shadowRoot.querySelectorAll(".tile")].map((t) => t.textContent);
+  const sel = () => card.shadowRoot.querySelector(".profile-select");
+  const tiles = () => [...card.shadowRoot.querySelectorAll(".profile-select option")].map((o) => o.textContent);
   expect(vis('[data-ref="profiles"]') && vis('[data-ref="awayRow"]') && vis('[data-ref="warn"]') && vis('[data-ref="list"]') && vis('[data-ref="seasonHead"]'), "default shows all sections");
   expect(!vis('[data-ref="table"]'), "card uses the compact room list");
-  expect(tiles().join() === "Home,Working,Eco" && card.shadowRoot.querySelector(".tile.active")?.textContent === "Home", "profile tiles: " + tiles());
+  expect(tiles().join() === "Home,Working,Eco" && sel()?.value === "Home", "profile dropdown: " + tiles());
+  const calls = [];
+  hass.callService = async (...args) => { calls.push(args); };
+  sel().value = "Eco"; sel().dispatchEvent(new Event("change"));
+  expect(JSON.stringify(calls[0]) === '["select","select_option",{"entity_id":"select.thermoplan_profile","option":"Eco"}]', "dropdown switches profile: " + JSON.stringify(calls));
   expect(names().join() === "Bedroom,Kitchen,Living room", "default shows all rooms sorted: " + names());
   expect(card.shadowRoot.querySelector("h2")?.textContent === "Thermoplan", "default title");
   const T = (en, de) => (lang === "de" ? de : en);
@@ -110,6 +115,8 @@ if (params.get("check")) {
   expect(!byLabel("Living room") && !byLabel(T("Warnings", "Warnungen")) && !!byLabel("Working"), "profiles editor fields");
   click("Eco"); click("Home");
   expect(JSON.stringify(config.profiles) === '["Eco","Home"]' && tiles().join() === "Home,Eco", "profile filter: " + tiles());
+  click("Home");
+  expect(tiles().join() === "Home,Eco" && sel().value === "Home" && sel().options[0].disabled, "filtered-out active profile still shown, disabled: " + tiles());
   expect(card.getCardSize() === 1, "card size " + card.getCardSize());
   // rooms mode: no profiles, no away
   setMode("rooms");

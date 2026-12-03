@@ -1,6 +1,6 @@
 // Pure card config logic (no DOM), used by thermoplan-card.js and tested with `node --test` (tests/frontend).
 
-// Card modes: only the profile tiles, only the rooms, or everything.
+// Card modes: only the profile dropdown, only the rooms, or everything.
 export const MODES = ["profiles", "rooms", "full"];
 
 // Sections of the overview that the card can hide (config key show_<name>, default shown).
@@ -88,7 +88,7 @@ export function cardSize(config, roomCount, profileCount) {
   const o = overviewOptions(config);
   const rooms = o.rooms.length || roomCount;
   let size = o.showTitle ? 1 : 0;
-  if (o.show.profiles) size += Math.ceil((o.profiles.length || profileCount) / 2);
+  if (o.show.profiles && profileCount) size += 1; // the dropdown
   if (o.show.away) size += 1;
   if (o.show.rooms) size += rooms;
   return Math.max(1, size);

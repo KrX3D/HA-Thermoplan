@@ -46,10 +46,10 @@ describe("card modes", () => {
     assert.deepEqual(visibleProfiles(["Home"], undefined), ["Home"]);
   });
   test("card size follows the mode", () => {
-    assert.equal(cardSize({ mode: "profiles" }, 5, 6), 4); // title + 3 rows of tiles
-    assert.equal(cardSize({ mode: "profiles", title: "", profiles: ["a", "b"] }, 5, 6), 1);
+    assert.equal(cardSize({ mode: "profiles" }, 5, 6), 2); // title + dropdown
+    assert.equal(cardSize({ mode: "profiles", title: "" }, 5, 6), 1);
     assert.equal(cardSize({ mode: "rooms" }, 5, 6), 6);
-    assert.equal(cardSize({}, 5, 6), 10);
+    assert.equal(cardSize({}, 5, 6), 8); // title, dropdown, away row, 5 rooms
   });
 });
 

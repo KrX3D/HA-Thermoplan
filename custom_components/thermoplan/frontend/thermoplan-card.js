@@ -178,6 +178,6 @@ window.customCards = window.customCards || [];
 window.customCards.push({
   type: "thermoplan-card",
   name: "Thermoplan",
-  description: "Heating profile tiles, rooms with their targets, or both",
+  description: "Heating profile dropdown, rooms with their targets, or both",
   preview: false,
 });

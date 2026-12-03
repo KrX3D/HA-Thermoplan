@@ -86,7 +86,7 @@ The panel is available in English and German (`docs/screenshots/*-de.png`). Scre
 
 Add the **Thermoplan** card from the card picker. Pick a card type first; the editor then only shows what fits it:
 
-- **Profile**: only the profile tiles (no away, heating season or warnings). Optionally limit which profiles are shown.
+- **Profile**: only the profile dropdown (no away, heating season or warnings). Optionally limit which profiles are shown.
 - **Rooms**: the rooms with temperature, target and status (Boost / Reset buttons), plus warnings, legend and reset button.
 - **Complete** (default): profiles, away, heating season, warnings and rooms; each part can be switched off.
 

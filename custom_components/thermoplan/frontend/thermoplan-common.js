@@ -173,13 +173,16 @@ export const STYLE = `
   .head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 12px; }
   .head h2 { margin: 0; flex: 1; min-width: 0; }
   .head .badge:first-child { margin-left: auto; }
-  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-bottom: 12px; }
-  .tile { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 10px; border: 0; border-radius: 10px;
-    background: var(--secondary-background-color); color: var(--primary-text-color); font: inherit; font-size: 0.95em;
-    text-align: left; line-height: 1.2; cursor: pointer; overflow-wrap: anywhere; }
-  .tile ha-icon { --mdc-icon-size: 20px; flex: none; color: var(--secondary-text-color); }
-  .tile.active { background: var(--primary-color); color: var(--text-primary-color, #fff); }
-  .tile.active ha-icon { color: inherit; }
+  .profiles { margin-bottom: 12px; }
+  .profile-field { font-size: 0.8em; }
+  .select-wrap { position: relative; }
+  .select-wrap::after { content: "▾"; position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
+    pointer-events: none; color: var(--secondary-text-color); font-size: 1.2em; }
+  .profile-select { width: 100%; appearance: none; -webkit-appearance: none; box-sizing: border-box; min-height: 44px;
+    padding: 10px 36px 10px 12px; font: inherit; font-size: 1.25em; cursor: pointer; color: var(--primary-text-color);
+    background: var(--secondary-background-color); border: 1px solid var(--divider-color); border-radius: 8px; }
+  .profile-select:focus { outline: 2px solid var(--primary-color); outline-offset: -1px; }
+  .profile-select option { background: var(--card-background-color); color: var(--primary-text-color); }
   .roomlist .room { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--divider-color); }
   .roomlist .name { flex: 1; min-width: 0; }
   .roomlist .name > div:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -192,7 +195,7 @@ export const STYLE = `
 // Build the overview DOM once and return an update(hass) function.
 // ``show`` hides sections (profiles, away, season, warnings, rooms, legend, reset: false = hidden); ``rooms`` limits
 // the rooms to these room target sensors, in this order (empty = all rooms); ``profiles`` limits the profile
-// buttons (empty = all). ``compact`` (the card) shows profiles as tiles and rooms as two-line rows instead of
+// buttons (empty = all). ``compact`` (the card) shows profiles as a dropdown and rooms as two-line rows instead of
 // chips and a table, so it fits a dashboard column.
 export function mountOverview(root, getHass, {
   showTitle = true, title = "Thermoplan", show = {}, rooms: onlyRooms = [], profiles: onlyProfiles = [], compact = false,
@@ -202,7 +205,7 @@ export function mountOverview(root, getHass, {
     <div class="head" data-ref="head">${showTitle ? `<h2></h2>` : ""}<span class="badge" data-ref="seasonHead"></span></div>
     <div class="empty" data-ref="missing" hidden></div>
     <div class="warnbox" data-ref="warn" hidden></div>
-    <div class="${compact ? "tiles" : "row"}" data-ref="profiles"></div>
+    <div class="${compact ? "profiles" : "row"}" data-ref="profiles"></div>
     <div class="row away" data-ref="awayRow">
       <label class="field"><span data-ref="untilLabel"></span>
         <input class="away-input wide" type="date" data-ref="untilInput" /></label>
@@ -250,12 +253,16 @@ export function mountOverview(root, getHass, {
     if (entities.away) getHass().callService("number", "set_value", { entity_id: entities.away, value: 0 });
   });
 
-  const profileButton = (hass, option, active) => {
-    const pick = () => hass.callService("select", "select_option", { entity_id: entities.profile, option });
-    if (!compact) return h("button", { class: "chip" + (active ? " active" : ""), onclick: pick }, option);
-    const icon = /^(off|aus)$/i.test(option.trim()) ? "mdi:power" : active ? "mdi:radiator" : "mdi:radiator-disabled";
-    return h("button", { class: "tile" + (active ? " active" : ""), title: option, onclick: pick },
-      h("ha-icon", { icon }), h("span", {}, option));
+  const pickProfile = (hass, option) => hass.callService("select", "select_option", { entity_id: entities.profile, option });
+  // panel: one chip per profile; card: a dropdown (the active profile is listed even when the card filters it out)
+  const profileControls = (hass, options, active) => {
+    if (!compact) {
+      return options.map((option) => h("button", { class: "chip" + (option === active ? " active" : ""), onclick: () => pickProfile(hass, option) }, option));
+    }
+    const list = options.includes(active) || !active ? options : [active, ...options];
+    const select = h("select", { class: "profile-select", onchange: (ev) => pickProfile(hass, ev.target.value) },
+      ...list.map((option) => h("option", { value: option, selected: option === active, disabled: !options.includes(option) }, option)));
+    return [h("label", { class: "field profile-field" }, h("span", {}, tr(hass, "profile")), h("div", { class: "select-wrap" }, select))];
   };
 
   return function update(hass) {
@@ -275,7 +282,7 @@ export function mountOverview(root, getHass, {
     const sig = options.join("|") + "#" + (profileState?.state ?? "");
     if (el.profiles.dataset.sig !== sig) {
       el.profiles.dataset.sig = sig;
-      el.profiles.replaceChildren(...options.map((option) => profileButton(hass, option, option === profileState.state)));
+      el.profiles.replaceChildren(...profileControls(hass, options, profileState?.state));
     }
 
     // Away + season
