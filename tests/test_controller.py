@@ -694,6 +694,31 @@ async def test_window_open_reported_by_the_thermostat_pauses_the_mismatch_warnin
     assert any("reported by the thermostat" in e["message"] for e in controller.events)
 
 
+async def test_no_mismatch_warning_when_better_thermostat_drives_the_valve(hass, hass_storage):
+    from datetime import timedelta
+
+    from custom_components.thermoplan.controller import local_now
+
+    # Better Thermostat in optimal/PID control sets the TRV to 6.5 to close its valve
+    bt = {"temperature": 19, "current_temperature": 23, "control_mode": "optimal",
+          "calibration_balance": '{"climate.real": {"valve%": 0}}'}
+    hass.states.async_set(ROOM, "heat", bt)
+    hass.states.async_set("climate.real", "heat", {"temperature": 6.5, "current_temperature": 22})
+    async_mock_service(hass, "climate", "set_temperature")
+    entry = await _setup(hass, hass_storage, {"real_enabled": True, "real_entity": "climate.real"})
+    controller = entry.runtime_data
+    room_id = next(iter(controller.rooms))
+    controller.runtime[room_id].mismatch_since = local_now() - timedelta(hours=1)
+    await controller._check_warnings(local_now())
+    assert not any(k.endswith(":mismatch") for k in controller.warnings)
+    assert controller.runtime[room_id].mismatch_since is None
+    # without the valve control attributes the same gap is still a mismatch
+    hass.states.async_set(ROOM, "heat", {"temperature": 19, "current_temperature": 23})
+    controller.runtime[room_id].mismatch_since = local_now() - timedelta(hours=1)
+    await controller._check_warnings(local_now())
+    assert any(k.endswith(":mismatch") for k in controller.warnings)
+
+
 async def test_log_survives_a_reload_and_can_be_filtered(hass, hass_storage):
     from datetime import timedelta
 
