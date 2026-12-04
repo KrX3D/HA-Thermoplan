@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from collections import deque
 from collections.abc import Callable
@@ -746,6 +747,28 @@ class Controller:
                 return True
         return False
 
+    def bt_drives_setpoint(self, room: RoomConfig) -> bool:
+        """Better Thermostat sets the real thermostat's setpoint itself, so it differs from the room target.
+
+        Newer Better Thermostat versions (`control_mode` optimal / PID) use the TRV setpoint as a valve
+        actuator (e.g. 6.5 to close, 30.5 to open) and list the TRVs they control in `calibration_balance`
+        (a JSON string) and `calibrator_health`.
+        """
+        for entity in room.climates:
+            state = self.hass.states.get(entity)
+            if state is None:
+                continue
+            for attr in ("calibration_balance", "calibrator_health"):
+                value = state.attributes.get(attr)
+                if isinstance(value, str):
+                    try:
+                        value = json.loads(value)
+                    except ValueError:
+                        continue
+                if isinstance(value, dict) and room.real_entity in value:
+                    return True
+        return False
+
     def _heating_signal(self, room: RoomConfig) -> str | None:
         """"heating" or "idle" from the real thermostat behind Better Thermostat (read only), None if unknown.
 
@@ -985,8 +1008,9 @@ class Controller:
                     )
             else:
                 rt.unreach_since = None
-            # the real device does not follow Better Thermostat
-            if room.real_enabled and room.real_entity:
+            # the real device does not follow Better Thermostat; skipped when Better Thermostat
+            # moves the real setpoint on purpose (valve control), as the setpoints then never match
+            if room.real_enabled and room.real_entity and not self.bt_drives_setpoint(room):
                 real = self.hass.states.get(room.real_entity)
                 try:
                     gap = abs(float(real.attributes["temperature"]) - float(state.attributes["temperature"])) if real is not None else None
@@ -999,6 +1023,8 @@ class Controller:
                         active[f"{room.id}:mismatch"] = f"{room.name}: the real thermostat differs by {gap:g} °C from the room thermostat"
                 else:
                     rt.mismatch_since = None
+            else:
+                rt.mismatch_since = None
         # swap before awaiting the notifications: an evaluation running meanwhile must see the new
         # set, or it raises (and notifies) the same warning a second time
         previous, self.warnings = self.warnings, active
