@@ -1,16 +1,17 @@
 // History tab: per room, current temperature vs. thermostat setting vs. plan, with status bands.
 // Data comes from the Home Assistant recorder (history/history_during_period) for the room's
-// thermostat and its Thermoplan target sensor.
+// thermostat, its Thermoplan target sensor and, when set, the real thermostat behind it.
 import { addStrings, h, discover, errText } from "./thermoplan-common.js";
 import { renderHeating } from "./thermoplan-heating.js";
 
 addStrings(
   {
     tab_history: "History", hist_title: "Temperature history",
-    hist_hint: "Current temperature, what the thermostat was set to, and what the plan asked for. Bands show manual changes, a thermostat that was off and open windows.",
+    hist_hint: "Current temperature, what the thermostat was set to, and what the plan asked for. With a real thermostat set for the room, its setting and reading are shown too. Bands show manual changes, a thermostat that was off and open windows.",
     hist_range: "Range", hist_until: "Until", hist_now: "Now", hist_room: "Room",
     h6: "6 h", h24: "24 h", h72: "3 days", h168: "7 days", h336: "14 days",
     leg_current: "Current", leg_set: "Thermostat", leg_plan: "Plan", leg_manual: "Manual change", leg_off: "Thermostat off", leg_window: "Window open",
+    leg_real_set: "Device setting", leg_real_cur: "Device reading", tip_real_clip: "outside the scale",
     hist_loading: "Loading…", hist_empty: "No data for this period.", hist_error: "History is not available",
     hist_no_rooms: "No rooms yet.", tip_status: "Status",
     stat_title: "Heating time per day", stat_total: "Total", stat_avg: "per day on average", stat_h: "h", stat_none: "No heating recorded in this period.",
@@ -19,10 +20,11 @@ addStrings(
   },
   {
     tab_history: "Verlauf", hist_title: "Temperaturverlauf",
-    hist_hint: "Ist-Temperatur, Einstellung am Thermostat und Vorgabe aus dem Plan. Bänder zeigen manuelle Änderungen, ein ausgeschaltetes Thermostat und offene Fenster.",
+    hist_hint: "Ist-Temperatur, Einstellung am Thermostat und Vorgabe aus dem Plan. Ist ein echtes Thermostat für den Raum gesetzt, werden auch seine Einstellung und Messung gezeigt. Bänder zeigen manuelle Änderungen, ein ausgeschaltetes Thermostat und offene Fenster.",
     hist_range: "Zeitraum", hist_until: "Bis", hist_now: "Jetzt", hist_room: "Raum",
     h6: "6 Std.", h24: "24 Std.", h72: "3 Tage", h168: "7 Tage", h336: "14 Tage",
     leg_current: "Ist", leg_set: "Thermostat", leg_plan: "Plan", leg_manual: "Manuelle Änderung", leg_off: "Thermostat aus", leg_window: "Fenster offen",
+    leg_real_set: "Gerät eingestellt", leg_real_cur: "Gerät gemessen", tip_real_clip: "außerhalb der Skala",
     hist_loading: "Lädt…", hist_empty: "Keine Daten für diesen Zeitraum.", hist_error: "Verlauf nicht verfügbar",
     hist_no_rooms: "Noch keine Räume.", tip_status: "Status",
     stat_title: "Heizzeit pro Tag", stat_total: "Gesamt", stat_avg: "pro Tag im Schnitt", stat_h: "Std.", stat_none: "In diesem Zeitraum wurde nicht geheizt.",
@@ -81,10 +83,11 @@ export function renderHistory({ state, T, getHass, load, render }) {
 
   const sensorId = discover(hass).rooms.map((r) => r.entityId)
     .find((id) => hass.states[id]?.attributes?.climate_entity === room.climate_entity);
-  const key = `${room.id}|${st.hours}|${st.until || ""}`;
+  const realId = room.real_enabled && room.real_entity ? room.real_entity : null;
+  const key = `${room.id}|${realId || ""}|${st.hours}|${st.until || ""}`;
   if (st.key !== key && !st.loading) {
     st.key = key; st.loading = true; st.error = null;
-    const ids = [room.climate_entity, sensorId].filter(Boolean);
+    const ids = [room.climate_entity, sensorId, realId].filter(Boolean);
     hass.callWS({
       type: "history/history_during_period", start_time: new Date(startMs).toISOString(), end_time: new Date(endMs).toISOString(),
       entity_ids: ids, include_start_time_state: true, significant_changes_only: false, minimal_response: false, no_attributes: false,
@@ -108,25 +111,30 @@ export function renderHistory({ state, T, getHass, load, render }) {
   let body;
   if (st.loading || (st.key !== key)) body = h("div", { class: "empty" }, T("hist_loading"));
   else if (st.error) body = h("div", { class: "msg error" }, `${T("hist_error")}: ${st.error}`);
-  else body = chart(st.data || {}, room, sensorId, startMs, endMs, hass, T);
+  else body = chart(st.data || {}, room, sensorId, realId, startMs, endMs, hass, T);
 
   return h("div", {}, controls, h("div", { class: "card" }, body), renderHeating({ state, T, getHass, load, render }));
 }
 
-function chart(data, room, sensorId, t0, t1, hass, T) {
+function chart(data, room, sensorId, realId, t0, t1, hass, T) {
   const climate = points(data[room.climate_entity]);
   const sensor = points(sensorId ? data[sensorId] : []);
   const cur = climate.map((p) => ({ t: p.t, v: num(p.attrs.current_temperature) })).filter((p) => p.v !== null);
   const setp = climate.map((p) => ({ t: p.t, v: p.state === "off" ? null : num(p.attrs.temperature) }));
   const plan = sensor.map((p) => ({ t: p.t, v: num(p.attrs.schedule_target) }));
+  // the real thermostat behind e.g. Better Thermostat (read only)
+  const real = points(realId ? data[realId] : []);
+  const realCur = real.map((p) => ({ t: p.t, v: num(p.attrs.current_temperature) })).filter((p) => p.v !== null);
+  const realSet = real.map((p) => ({ t: p.t, v: p.state === "off" || p.state === "unavailable" ? null : num(p.attrs.temperature) }));
   if (!cur.length && !setp.some((p) => p.v !== null)) return h("div", { class: "empty" }, T("hist_empty"));
 
   const W = 1000, H = 340, L = 46, R = 12, TOP = 10, B = 30;
-  const vals = [...cur, ...setp, ...plan].map((p) => p.v).filter((v) => v !== null);
+  // the device setting is left out of the scale: Better Thermostat's valve control sets it to e.g. 6.5 / 30.5
+  const vals = [...cur, ...setp, ...plan, ...realCur].map((p) => p.v).filter((v) => v !== null);
   let lo = Math.floor(Math.min(...vals) - 1), hi = Math.ceil(Math.max(...vals) + 1);
   if (hi - lo < 4) hi = lo + 4;
   const X = (t) => L + ((Math.max(t0, Math.min(t1, t)) - t0) / (t1 - t0)) * (W - L - R);
-  const Y = (v) => TOP + (1 - (v - lo) / (hi - lo)) * (H - TOP - B);
+  const Y = (v) => TOP + (1 - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)) * (H - TOP - B);
 
   const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img" });
   // grid + axes
@@ -175,6 +183,10 @@ function chart(data, room, sensorId, t0, t1, hass, T) {
   };
   const line = (series) => series.map((p, i) => `${i ? "L" : "M"}${X(p.t).toFixed(1)} ${Y(p.v).toFixed(1)}`).join("") + (series.length ? `L${X(t1).toFixed(1)} ${Y(series[series.length - 1].v).toFixed(1)}` : "");
   root.append(svg("path", { d: step(plan), fill: "none", stroke: "#b39ddb", "stroke-width": 2, "stroke-dasharray": "6 4" }));
+  if (realId) {
+    root.append(svg("path", { d: step(realSet), fill: "none", stroke: "#26a69a", "stroke-width": 1.5, "stroke-dasharray": "2 3" }));
+    root.append(svg("path", { d: line(realCur), fill: "none", stroke: "#ffca28", "stroke-width": 1.5, "stroke-dasharray": "2 3", "stroke-linejoin": "round" }));
+  }
   root.append(svg("path", { d: step(setp), fill: "none", stroke: "#66bb6a", "stroke-width": 2.5 }));
   root.append(svg("path", { d: line(cur), fill: "none", stroke: "#ff7043", "stroke-width": 2.5, "stroke-linejoin": "round" }));
 
@@ -189,12 +201,16 @@ function chart(data, room, sensorId, t0, t1, hass, T) {
     const px = ((ev.clientX - box.left) / box.width) * W;
     const t = t0 + ((px - L) / (W - L - R)) * (t1 - t0);
     const c = at(cur, t), s = at(setp, t), p = at(plan, t), sn = at(sensor, t), cl = at(climate, t);
+    const rs = at(realSet, t), rc = at(realCur, t), rl = at(real, t);
+    const clipped = rs?.v !== null && rs?.v !== undefined && (rs.v < lo || rs.v > hi) ? ` (${T("tip_real_clip")})` : "";
     cross.setAttribute("x1", X(t)); cross.setAttribute("x2", X(t)); cross.setAttribute("opacity", 0.7);
     const reason = sn?.attrs?.reason;
     tip.replaceChildren(
       h("div", { style: "font-weight:500" }, new Date(t).toLocaleString(hass.language, { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })),
       h("div", { style: "color:#ff7043" }, `${T("leg_current")}: ${fmtV(c?.v)}`),
       h("div", { style: "color:#66bb6a" }, `${T("leg_set")}: ${cl?.state === "off" ? "off" : fmtV(s?.v)}`),
+      realId ? h("div", { style: "color:#26a69a" }, `${T("leg_real_set")}: ${rl?.state === "off" ? "off" : fmtV(rs?.v)}${clipped}`) : null,
+      realId ? h("div", { style: "color:#ffca28" }, `${T("leg_real_cur")}: ${fmtV(rc?.v)}`) : null,
       h("div", { style: "color:#b39ddb" }, `${T("leg_plan")}: ${p?.v === null || p === null ? "off" : fmtV(p.v)}`),
       reason ? h("div", {}, `${T("tip_status")}: ${T("r_" + reason)}`) : null);
     tip.style.display = "block";
@@ -207,7 +223,9 @@ function chart(data, room, sensorId, t0, t1, hass, T) {
 
   const legend = h("div", { class: "hist-legend" },
     h("span", {}, h("i", { style: "border-color:#ff7043" }), T("leg_current")),
-    h("span", {}, h("i", { style: "border-color:#66bb6a" }), T("leg_set")),
+    h("span", { title: room.climate_entity }, h("i", { style: "border-color:#66bb6a" }), T("leg_set")),
+    realId ? h("span", { title: realId }, h("i", { style: "border-color:#26a69a;border-top-style:dotted" }), T("leg_real_set")) : null,
+    realId ? h("span", { title: realId }, h("i", { style: "border-color:#ffca28;border-top-style:dotted" }), T("leg_real_cur")) : null,
     h("span", {}, h("i", { style: "border-color:#b39ddb;border-top-style:dashed" }), T("leg_plan")),
     h("span", {}, h("i", { class: "band", style: "background:#ffa000" }), T("leg_manual")),
     h("span", {}, h("i", { class: "band", style: "background:#9e9e9e" }), T("leg_off")),
