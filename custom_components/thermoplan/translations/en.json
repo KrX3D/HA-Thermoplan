@@ -200,5 +200,12 @@
       "title": "Thermoplan: weather forecast entity not found",
       "description": "The weather forecast entity `{entity}` in the Thermoplan settings no longer exists (renamed or deleted). The forecast cutoff does not work.\n\nOpen [Thermoplan](/thermoplan) and choose the new entity, or switch the feature off. This message disappears by itself once the entity exists again."
     }
+  },
+  "exceptions": {
+    "warning_unavailable": { "message": "{room}: the thermostat has been unavailable for {minutes} min" },
+    "warning_real_unavailable": { "message": "{room}: the real thermostat {entity} has been unavailable for {minutes} min" },
+    "warning_unreachable": { "message": "{room}: {current} °C, the target of {target} °C has not been reached for {hours} h" },
+    "warning_mismatch": { "message": "{room}: the real thermostat differs by {gap} °C from the room thermostat" },
+    "window_open_too_long": { "message": "Window open for {minutes} min ({sensors})" }
   }
 }

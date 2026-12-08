@@ -936,3 +936,59 @@ async def test_set_season_from_card(hass: HomeAssistant, hass_storage, hass_ws_c
         reply = await client.receive_json()
         assert not reply["success"] and reply["error"]["code"] == "invalid", (start, end)
     assert controller.data.settings.season_start == (9, 15)
+
+
+async def test_warnings_and_notifications_use_the_language_of_home_assistant(hass, hass_storage):
+    from datetime import timedelta
+
+    from custom_components.thermoplan.controller import local_now
+
+    hass.config.language = "de"
+    hass.states.async_set(ROOM, "heat", {"temperature": 21, "current_temperature": 15})
+    async_mock_service(hass, "climate", "set_temperature")
+    entry = await _setup(hass, hass_storage)
+    controller = entry.runtime_data
+    room_id = next(iter(controller.rooms))
+    controller.data.room_plans[room_id] = {"Home": "s"}
+    controller.data.settings.features["warnings"] = {"enabled": True, "notify": True}
+    sent = []
+
+    async def notify(title, message):
+        sent.append(message)
+
+    controller.async_notify = notify
+    await controller.async_evaluate()
+    controller.runtime[room_id].unreach_since = local_now() - timedelta(hours=4, minutes=30)
+    await controller.async_evaluate()
+    text = controller.warnings[f"{room_id}:unreachable"]
+    assert "die Solltemperatur von 21 °C wird seit 4,5 h nicht erreicht" in text
+    assert sent == [text]
+    # the log stays English like all its other events
+    assert any(e["message"].startswith("Warning:") and "has not been reached for 4.5 h" in e["message"]
+               for e in controller.events)
+
+    hass.states.async_set(ROOM, "heat", {"temperature": 21, "current_temperature": 20.8})
+    await controller.async_evaluate()
+    assert any(e["message"].startswith("Resolved:") and "has not been reached" in e["message"] for e in controller.events)
+
+
+async def test_window_notification_text_is_translated(hass, hass_storage):
+    hass.config.language = "de"
+    entry = await _setup(hass, hass_storage)
+    text, logged = await entry.runtime_data.async_texts(
+        "window_open_too_long", {"minutes": 12, "sensors": "Fenster links"}, {}
+    )
+    assert text == "Fenster seit 12 min offen (Fenster links)"
+    assert logged == "Window open for 12 min (Fenster links)"
+
+
+async def test_messages_exist_in_english_and_german():
+    import json
+    import re
+    from pathlib import Path
+
+    folder = Path(__file__).parent.parent / "custom_components" / "thermoplan" / "translations"
+    en, de = (json.loads((folder / f"{lang}.json").read_text("utf-8"))["exceptions"] for lang in ("en", "de"))
+    assert en.keys() == de.keys()
+    for key in en:
+        assert set(re.findall(r"{(\w+)}", en[key]["message"])) == set(re.findall(r"{(\w+)}", de[key]["message"])), key

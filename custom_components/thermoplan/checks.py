@@ -10,14 +10,58 @@ from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.translation import async_get_translations
 
 from .const import DOMAIN
 from .model import RoomConfig, entity_references
 from .runtime import MISSING_PREFIX, STARTUP_GRACE
 
 
+Numbers = dict[str, tuple[float, str]]
+
+
+def render(templates: dict[str, str], key: str, placeholders: dict[str, object], numbers: Numbers, language: str) -> str:
+    """Fill a message template; the key itself if the template is missing or broken.
+
+    ``numbers`` maps placeholders to (value, format spec); German gets a decimal comma.
+    """
+    comma = language.split("-")[0].lower() == "de"
+    values = dict(placeholders)
+    for name, (value, spec) in numbers.items():
+        text = format(value, spec)
+        values[name] = text.replace(".", ",") if comma else text
+    try:
+        return templates[key].format(**values)
+    except (KeyError, IndexError, ValueError):
+        return key
+
+
 class WarningsMixin:
     """Part of the Controller; uses its ``hass``, ``data``, ``rooms``, ``runtime`` and ``log``."""
+
+    async def async_messages(self, language: str) -> dict[str, str]:
+        """Message templates (``exceptions`` in the translations) by key, in one language.
+
+        Home Assistant fills keys missing in that language from English.
+        """
+        prefix, suffix = f"component.{DOMAIN}.exceptions.", ".message"
+        strings = await async_get_translations(self.hass, language, "exceptions", [DOMAIN])
+        return {
+            key[len(prefix):-len(suffix)]: text
+            for key, text in strings.items()
+            if key.startswith(prefix) and key.endswith(suffix)
+        }
+
+    async def async_message_sets(self) -> tuple[str, dict[str, str], dict[str, str]]:
+        """Home Assistant's language, its message templates and the English ones (for the log)."""
+        language = self.hass.config.language or "en"
+        local = await self.async_messages(language)
+        return language, local, (local if language == "en" else await self.async_messages("en"))
+
+    async def async_texts(self, key: str, placeholders: dict[str, object], numbers: Numbers) -> tuple[str, str]:
+        """A message in Home Assistant's language (warnings, notifications) and in English (the log)."""
+        language, local, english = await self.async_message_sets()
+        return render(local, key, placeholders, numbers, language), render(english, key, placeholders, numbers, "en")
 
     def bt_drives_setpoint(self, room: RoomConfig) -> bool:
         """Better Thermostat sets the real thermostat's setpoint itself, so it differs from the room target.
@@ -69,16 +113,19 @@ class WarningsMixin:
         """Raise and clear warnings: thermostat unavailable, room not reaching its target, real device not following."""
         cfg = self.data.settings.feature("warnings")
         if not cfg["enabled"]:
-            self.warnings = {}
+            self.warnings, self.warnings_logged = {}, {}
             return
-        active: dict[str, str] = {}
+        # templates are loaded first: from here to the swap below nothing awaits, so evaluations
+        # running at the same time cannot raise (and notify) the same warning twice
+        language, local, english = await self.async_message_sets()
+        found: dict[str, tuple[str, dict[str, object], Numbers]] = {}  # warning id -> message key, placeholders, numbers
         for room in self.rooms.values():
             rt = self.runtime[room.id]
             if rt.real_unavail_since is not None:
                 minutes = int((now - rt.real_unavail_since).total_seconds() // 60)
                 if minutes >= int(cfg["unavailable_minutes"]):
-                    active[f"{room.id}:real_unavailable"] = (
-                        f"{room.name}: the real thermostat {room.real_entity} has been unavailable for {minutes} min"
+                    found[f"{room.id}:real_unavailable"] = (
+                        "warning_real_unavailable", {"room": room.name, "entity": room.real_entity, "minutes": minutes}, {}
                     )
             states = [self.hass.states.get(e) for e in room.climates]
             state = next((s for s in states if s is not None and s.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)), None)
@@ -87,7 +134,7 @@ class WarningsMixin:
                 rt.unavail_since = rt.unavail_since or now
                 minutes = int((now - rt.unavail_since).total_seconds() // 60)
                 if minutes >= int(cfg["unavailable_minutes"]):
-                    active[f"{room.id}:unavailable"] = f"{room.name}: the thermostat has been unavailable for {minutes} min"
+                    found[f"{room.id}:unavailable"] = ("warning_unavailable", {"room": room.name, "minutes": minutes}, {})
                 continue
             rt.unavail_since = None
             window = rt.window_since is not None or self.device_window_open(room)
@@ -106,8 +153,9 @@ class WarningsMixin:
                 rt.unreach_since = rt.unreach_since or now
                 hours = (now - rt.unreach_since).total_seconds() / 3600
                 if hours >= float(cfg["unreachable_hours"]):
-                    active[f"{room.id}:unreachable"] = (
-                        f"{room.name}: {current:g} °C, the target of {target:g} °C has not been reached for {hours:.1f} h"
+                    found[f"{room.id}:unreachable"] = (
+                        "warning_unreachable", {"room": room.name},
+                        {"current": (current, "g"), "target": (target, "g"), "hours": (hours, ".1f")},
                     )
             else:
                 rt.unreach_since = None
@@ -123,22 +171,29 @@ class WarningsMixin:
                 if gap is not None and gap >= float(cfg["mismatch"]) and state.state != STATE_OFF and not window and not real_off:
                     rt.mismatch_since = rt.mismatch_since or now
                     if (now - rt.mismatch_since) >= timedelta(minutes=30):
-                        active[f"{room.id}:mismatch"] = f"{room.name}: the real thermostat differs by {gap:g} °C from the room thermostat"
+                        found[f"{room.id}:mismatch"] = ("warning_mismatch", {"room": room.name}, {"gap": (gap, "g")})
                 else:
                     rt.mismatch_since = None
             else:
                 rt.mismatch_since = None
+        # warnings and notifications in Home Assistant's language, the log in English like all its events
+        active: dict[str, str] = {}
+        logged: dict[str, str] = {}
+        for key, (message, placeholders, numbers) in found.items():
+            active[key] = render(local, message, placeholders, numbers, language)
+            logged[key] = render(english, message, placeholders, numbers, "en")
         # swap before awaiting the notifications: an evaluation running meanwhile must see the new
         # set, or it raises (and notifies) the same warning a second time
         previous, self.warnings = self.warnings, active
-        for key, text in previous.items():
+        previous_logged, self.warnings_logged = self.warnings_logged, logged
+        for key in previous:
             if key not in active:
-                self.log(f"Resolved: {text}", kind="warning")
-        raised = [text for key, text in active.items() if key not in previous]
-        for text in raised:
-            self.log(f"Warning: {text}", level=logging.WARNING, kind="warning")
+                self.log(f"Resolved: {previous_logged.get(key, previous[key])}", kind="warning")
+        raised = [key for key in active if key not in previous]
+        for key in raised:
+            self.log(f"Warning: {logged[key]}", level=logging.WARNING, kind="warning")
         if cfg["notify"]:
-            for text in raised:
+            for text in (active[key] for key in raised):
                 await self.async_notify("Thermoplan", text)
 
     def _check_missing(self, now: datetime) -> None:

@@ -200,5 +200,12 @@
       "title": "Thermoplan: Wettervorhersage-Entität nicht gefunden",
       "description": "Die Einstellung Wettervorhersage-Entität `{entity}` in den Thermoplan-Einstellungen existiert nicht mehr (umbenannt oder gelöscht). Die Abschaltung nach Vorhersage funktioniert nicht.\n\nÖffne [Thermoplan](/thermoplan) und wähle die neue Entität aus oder schalte die Funktion aus. Diese Meldung verschwindet von selbst, sobald die Entität wieder existiert."
     }
+  },
+  "exceptions": {
+    "warning_unavailable": { "message": "{room}: Das Thermostat ist seit {minutes} min nicht erreichbar" },
+    "warning_real_unavailable": { "message": "{room}: Das echte Thermostat {entity} ist seit {minutes} min nicht erreichbar" },
+    "warning_unreachable": { "message": "{room}: {current} °C, die Solltemperatur von {target} °C wird seit {hours} h nicht erreicht" },
+    "warning_mismatch": { "message": "{room}: Das echte Thermostat weicht um {gap} °C vom Raumthermostat ab" },
+    "window_open_too_long": { "message": "Fenster seit {minutes} min offen ({sensors})" }
   }
 }
