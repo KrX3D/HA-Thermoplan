@@ -12,34 +12,89 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN
+from .engine import battery
 from .model import RoomConfig, entity_references
 from .runtime import MISSING_PREFIX, STARTUP_GRACE
+
+BATTERY_HOLD = timedelta(minutes=30)
+
+
+def _json_dict(value: object) -> dict:
+    """An attribute that is a dict or a JSON string of one (Better Thermostat uses both)."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
 
 
 class WarningsMixin:
     """Part of the Controller; uses its ``hass``, ``data``, ``rooms``, ``runtime`` and ``log``."""
 
-    def bt_drives_setpoint(self, room: RoomConfig) -> bool:
-        """Better Thermostat sets the real thermostat's setpoint itself, so it differs from the room target.
+    def bt_trvs(self, room: RoomConfig) -> set[str]:
+        """The real thermostats Better Thermostat controls for the room's thermostats.
 
-        Newer Better Thermostat versions (`control_mode` optimal / PID) use the TRV setpoint as a valve
-        actuator (e.g. 6.5 to close, 30.5 to open) and list the TRVs they control in `calibration_balance`
-        (a JSON string) and `calibrator_health`.
+        Newer Better Thermostat versions list them in `calibration_balance` (a JSON string) and
+        `calibrator_health`.
         """
+        found: set[str] = set()
         for entity in room.climates:
             state = self.hass.states.get(entity)
             if state is None:
                 continue
             for attr in ("calibration_balance", "calibrator_health"):
-                value = state.attributes.get(attr)
-                if isinstance(value, str):
-                    try:
-                        value = json.loads(value)
-                    except ValueError:
-                        continue
-                if isinstance(value, dict) and room.real_entity in value:
-                    return True
-        return False
+                found.update(_json_dict(state.attributes.get(attr)))
+        return found
+
+    def bt_drives_setpoint(self, room: RoomConfig) -> bool:
+        """Better Thermostat sets the real thermostat's setpoint itself, so it differs from the room target.
+
+        Newer Better Thermostat versions (`control_mode` optimal / PID) use the TRV setpoint as a valve
+        actuator (e.g. 6.5 to close, 30.5 to open) and list the TRVs they control (see `bt_trvs`).
+        """
+        return room.real_entity is not None and room.real_entity in self.bt_trvs(room)
+
+    def low_batteries(self, room: RoomConfig, percent: float, voltage: float) -> dict[str, str]:
+        """Low batteries of the room's thermostats: reporting entity -> reading (e.g. "2.1 V").
+
+        Looks at the room thermostats, the real thermostat (if switched on) and the TRVs Better
+        Thermostat lists: their battery attributes, Better Thermostat's `batteries` attribute and the
+        battery / voltage entities of their devices.
+        """
+        devices = list(room.climates)
+        if room.real_enabled and room.real_entity:
+            devices.append(room.real_entity)
+        devices += sorted(self.bt_trvs(room))
+        registry = er.async_get(self.hass)
+        found: dict[str, str] = {}
+        seen: set[str] = set()
+        for entity in dict.fromkeys(devices):
+            state = self.hass.states.get(entity)
+            if state is not None and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                if reading := battery.low_from_attributes(state.attributes, percent, voltage):
+                    found.setdefault(entity, reading)
+                for source, info in _json_dict(state.attributes.get("batteries")).items():
+                    if isinstance(info, dict) and (reading := battery.low_percent(info.get("battery"), percent)):
+                        found.setdefault(info.get("battery_id") or source, reading)
+            entry = registry.async_get(entity)
+            if entry is None or entry.device_id is None or entry.device_id in seen:
+                continue
+            seen.add(entry.device_id)
+            for other in er.async_entries_for_device(registry, entry.device_id):
+                if other.entity_id == entity or other.domain not in ("sensor", "binary_sensor"):
+                    continue
+                st = self.hass.states.get(other.entity_id)
+                if st is None or st.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                    continue
+                reading = battery.low_from_entity(
+                    other.domain,
+                    st.attributes.get("device_class") or other.device_class or other.original_device_class,
+                    st.state, st.attributes.get("unit_of_measurement"), percent, voltage,
+                )
+                if reading:
+                    found.setdefault(other.entity_id, reading)
+        return found
 
     def _check_real(self, now: datetime) -> None:
         """Log when a room's real thermostat becomes unavailable and when it is back.
@@ -66,7 +121,7 @@ class WarningsMixin:
                 self.log(f"Real thermostat {room.real_entity} is available again", room.name)
 
     async def _check_warnings(self, now: datetime) -> None:
-        """Raise and clear warnings: thermostat unavailable, room not reaching its target, real device not following."""
+        """Raise and clear warnings: thermostat unavailable, room not reaching its target, real device not following, low battery."""
         cfg = self.data.settings.feature("warnings")
         if not cfg["enabled"]:
             self.warnings = {}
@@ -74,6 +129,18 @@ class WarningsMixin:
         active: dict[str, str] = {}
         for room in self.rooms.values():
             rt = self.runtime[room.id]
+            # low batteries; held for BATTERY_HOLD so a short dip (e.g. while the motor runs) is not reported
+            low = (
+                self.low_batteries(room, float(cfg["battery_percent"]), float(cfg["battery_voltage"]))
+                if cfg["battery"] else {}
+            )
+            if low:
+                rt.battery_since = rt.battery_since or now
+                if now - rt.battery_since >= BATTERY_HOLD:
+                    items = ", ".join(f"{entity} ({reading})" for entity, reading in low.items())
+                    active[f"{room.id}:battery"] = f"{room.name}: low battery: {items}"
+            else:
+                rt.battery_since = None
             if rt.real_unavail_since is not None:
                 minutes = int((now - rt.real_unavail_since).total_seconds() // 60)
                 if minutes >= int(cfg["unavailable_minutes"]):
