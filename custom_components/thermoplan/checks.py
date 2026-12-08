@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timedelta
+from typing import Any
 
 from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.exceptions import HomeAssistantError
@@ -12,6 +13,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN
+from .engine.cause import unreached_cause
 from .model import RoomConfig, entity_references
 from .runtime import MISSING_PREFIX, STARTUP_GRACE
 
@@ -40,6 +42,23 @@ class WarningsMixin:
                 if isinstance(value, dict) and room.real_entity in value:
                     return True
         return False
+
+    def _unreached_cause(self, room: RoomConfig, state: Any, target: float, current: float) -> list[str]:
+        """Hints for the not-reached warning from the real thermostat's valve, setpoint and reading."""
+        real = None
+        if room.real_enabled and room.real_entity:
+            real_state = self.hass.states.get(room.real_entity)
+            if real_state is not None and real_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                real = real_state.attributes
+        try:
+            room_target = float(state.attributes["temperature"])
+        except (KeyError, TypeError, ValueError):
+            room_target = target
+        return unreached_cause(
+            room_target, current, real=real,
+            bt_valve_control=real is not None and self.bt_drives_setpoint(room),
+            room_action=state.attributes.get("hvac_action"),
+        )
 
     def _check_real(self, now: datetime) -> None:
         """Log when a room's real thermostat becomes unavailable and when it is back.
@@ -106,9 +125,11 @@ class WarningsMixin:
                 rt.unreach_since = rt.unreach_since or now
                 hours = (now - rt.unreach_since).total_seconds() / 3600
                 if hours >= float(cfg["unreachable_hours"]):
-                    active[f"{room.id}:unreachable"] = (
-                        f"{room.name}: {current:g} °C, the target of {target:g} °C has not been reached for {hours:.1f} h"
-                    )
+                    text = f"{room.name}: {current:g} °C, the target of {target:g} °C has not been reached for {hours:.1f} h"
+                    hints = self._unreached_cause(room, state, target, current)
+                    if hints:
+                        text += ". Likely cause: " + "; ".join(hints)
+                    active[f"{room.id}:unreachable"] = text
             else:
                 rt.unreach_since = None
             # the real device does not follow Better Thermostat; skipped when Better Thermostat
