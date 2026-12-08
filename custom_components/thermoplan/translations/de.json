@@ -200,5 +200,13 @@
       "title": "Thermoplan: Wettervorhersage-Entität nicht gefunden",
       "description": "Die Einstellung Wettervorhersage-Entität `{entity}` in den Thermoplan-Einstellungen existiert nicht mehr (umbenannt oder gelöscht). Die Abschaltung nach Vorhersage funktioniert nicht.\n\nÖffne [Thermoplan](/thermoplan) und wähle die neue Entität aus oder schalte die Funktion aus. Diese Meldung verschwindet von selbst, sobald die Entität wieder existiert."
     }
+  },
+  "exceptions": {
+    "temperature_out_of_range": {
+      "message": "{value} °C liegt außerhalb des Bereichs {min}-{max} °C, den die Thermostate von {room} annehmen."
+    },
+    "offset_out_of_range": {
+      "message": "Ein Offset von {value} °C ist zu groß; höchstens ±{max} °C."
+    }
   }
 }

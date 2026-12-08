@@ -56,15 +56,17 @@ def async_register_services(hass: HomeAssistant) -> None:
         if ("temperature" in call.data) == ("offset" in call.data):
             raise ServiceValidationError("Give either temperature or offset")
         mode, value = ("fixed", call.data["temperature"]) if "temperature" in call.data else ("offset", call.data["offset"])
-        await controller.async_hold(room_ids(controller, call), mode, value, call.data["minutes"])
+        ids = room_ids(controller, call)
+        controller.check_hold(ids, mode, value)
+        await controller.async_hold(ids, mode, value, call.data["minutes"])
 
     async def boost(call: ServiceCall) -> None:
         controller = _controller(hass)
         defaults = controller.data.settings.feature("boost")
-        await controller.async_hold(
-            room_ids(controller, call), "offset",
-            call.data.get("offset", defaults["offset"]), call.data.get("minutes", defaults["minutes"]),
-        )
+        ids = room_ids(controller, call)
+        offset = float(call.data.get("offset", defaults["offset"]))
+        controller.check_hold(ids, "offset", offset)
+        await controller.async_hold(ids, "offset", offset, call.data.get("minutes", defaults["minutes"]))
 
     async def cancel_hold(call: ServiceCall) -> None:
         controller = _controller(hass)

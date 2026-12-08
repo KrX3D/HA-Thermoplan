@@ -397,6 +397,43 @@ async def test_hold_service_rejects_unknown_room(hass, hass_storage):
         await hass.services.async_call(DOMAIN, "hold", {"temperature": 20, "offset": 1}, blocking=True)
 
 
+async def test_hold_rejects_values_outside_safe_and_device_range(hass, hass_storage):
+    import pytest
+    from homeassistant.exceptions import ServiceValidationError
+
+    hass.states.async_set(ROOM, "heat", {"temperature": 15, "min_temp": 5, "max_temp": 25})
+    calls = async_mock_service(hass, "climate", "set_temperature")
+    entry = await _setup(hass, hass_storage)
+    controller = entry.runtime_data
+    for data, key in (
+        ({"temperature": 95}, "temperature_out_of_range"),  # typo, above the safe range
+        ({"temperature": 26}, "temperature_out_of_range"),  # above the thermostat's max_temp
+        ({"temperature": 4.5}, "temperature_out_of_range"),  # below the thermostat's min_temp
+        ({"offset": 15}, "offset_out_of_range"),
+    ):
+        with pytest.raises(ServiceValidationError) as err:
+            await hass.services.async_call(DOMAIN, "hold", {**data, "minutes": 10}, blocking=True)
+        assert err.value.translation_key == key
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "boost", {"offset": -11}, blocking=True)
+    assert not controller.holds and not calls
+
+    await hass.services.async_call(DOMAIN, "hold", {"temperature": 25, "minutes": 10}, blocking=True)
+    assert calls[-1].data["temperature"] == 25
+
+
+async def test_offset_hold_is_limited_to_device_range(hass, hass_storage):
+    hass.states.async_set(ROOM, "heat", {"temperature": 15, "max_temp": 22})
+    calls = async_mock_service(hass, "climate", "set_temperature")
+    entry = await _setup(hass, hass_storage)
+    controller = entry.runtime_data
+    room_id = next(iter(controller.rooms))
+    controller.data.room_plans[room_id] = {"Home": "s"}
+    await hass.services.async_call(DOMAIN, "boost", {"offset": 3, "minutes": 30}, blocking=True)
+    assert calls[-1].data["temperature"] == 22.0  # 21 + 3, limited to max_temp
+    assert "limited to 22" in controller.runtime[room_id].adjustments
+
+
 async def _learning_setup(hass, hass_storage, current, blocks_for_minute):
     import pytest
 

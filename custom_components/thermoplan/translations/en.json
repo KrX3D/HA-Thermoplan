@@ -200,5 +200,13 @@
       "title": "Thermoplan: weather forecast entity not found",
       "description": "The weather forecast entity `{entity}` in the Thermoplan settings no longer exists (renamed or deleted). The forecast cutoff does not work.\n\nOpen [Thermoplan](/thermoplan) and choose the new entity, or switch the feature off. This message disappears by itself once the entity exists again."
     }
+  },
+  "exceptions": {
+    "temperature_out_of_range": {
+      "message": "{value} °C is outside the range {min}-{max} °C that the thermostats of {room} accept."
+    },
+    "offset_out_of_range": {
+      "message": "An offset of {value} °C is too large; use at most ±{max} °C."
+    }
   }
 }
