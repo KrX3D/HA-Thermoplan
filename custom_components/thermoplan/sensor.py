@@ -7,6 +7,7 @@ from datetime import timedelta
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import UnitOfTemperature
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, SUBENTRY_ROOM
 from .entity import ThermoplanEntity
@@ -66,6 +67,19 @@ class RoomTargetSensor(ThermoplanEntity, SensorEntity):
             "real_state": state.state,
         }
 
+    @staticmethod
+    def _iso(when) -> str | None:
+        """Naive local engine time as an ISO string with the HA time zone (usable in templates)."""
+        return when.replace(tzinfo=dt_util.get_default_time_zone()).isoformat() if when else None
+
+    def _next_attributes(self, rt) -> dict:
+        return {
+            "next_change": self._iso(rt.next_at),
+            "next_target": rt.next_target,
+            "preheat_start": self._iso(rt.preheat_start),
+            "preheat_minutes": rt.preheat_minutes,
+        }
+
     @property
     def extra_state_attributes(self) -> dict:
         rt = self._controller.runtime.get(self._room_id)
@@ -82,6 +96,7 @@ class RoomTargetSensor(ThermoplanEntity, SensorEntity):
             "window_open": rt.window_since is not None or self._controller.device_window_open(self._controller.rooms[self._room_id]),
             "learning": rt.learning,
             "learning_note": rt.learn_note or None,
+            **self._next_attributes(rt),
             **self._hold_attributes(),
             **self._real_attributes(),
             "override_until": (

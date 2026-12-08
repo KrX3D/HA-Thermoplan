@@ -176,6 +176,51 @@ def test_next_change_finds_the_next_block():
     assert next_change(sched, at(0, 5)) is None  # off now
 
 
+
+def test_next_switch_includes_off_and_crosses_midnight():
+    from custom_components.thermoplan.engine.schedule import next_switch
+
+    sched = Schedule("s", {0: (Block(360, 420, 18.0), Block(420, 600, 21.0)), 1: (Block(1380, 1440 + 360, 19.0),)}, default_target=None)
+    assert next_switch(sched, at(0, 6, 30)) == (30, 21.0)
+    assert next_switch(sched, at(0, 8)) == (120, None)  # to off counts here
+    assert next_switch(sched, at(0, 5)) == (60, 18.0)  # from off too
+    assert next_switch(sched, at(1, 22, 59)) == (1, 19.0)
+    assert next_switch(sched, at(1, 23, 30)) == (390, None)  # the block ends on Wednesday 06:00
+    assert next_switch(sched, at(2, 7)) is None  # nothing within 24 h
+    assert next_switch(sched, at(0, 10), weekday=1) == (780, 19.0)  # free day: Monday runs like Tuesday
+    assert next_switch(sched, at(0, 23, 30), weekday=1) is None  # ... and the scan stops at midnight
+
+
+def test_next_switch_matches_a_minute_by_minute_scan():
+    import random
+
+    from custom_components.thermoplan.engine.schedule import next_switch
+
+    rnd = random.Random(7)
+    for _ in range(150):
+        days = {}
+        for day in range(7):
+            point, blocks = rnd.randrange(0, 300), []
+            while point < 1380 and len(blocks) < 4:
+                end = point + rnd.randrange(15, 600)
+                blocks.append(Block(point, end, rnd.choice([None, 17.0, 19.5, 21.0])))
+                point = end + rnd.randrange(0, 120)
+            days[day] = tuple(b for b in blocks if b.end <= 1440 or day != 6 and b is blocks[-1])
+        sched = Schedule("r", days, default_target=rnd.choice([None, 16.0]))
+        if validate(sched):
+            continue
+        when = at(rnd.randrange(7), rnd.randrange(24), rnd.randrange(60)) + timedelta(seconds=rnd.randrange(60))
+        weekday = rnd.choice([None, None, rnd.randrange(7)])
+        expected, now_target = None, resolve(sched, when, weekday).target
+        for minutes in range(1, 1441):
+            later = when + timedelta(minutes=minutes)
+            if weekday is not None and later.date() != when.date():
+                break
+            if resolve(sched, later, weekday).target != now_target:
+                expected = (minutes, resolve(sched, later, weekday).target)
+                break
+        assert next_switch(sched, when, weekday) == expected, (sched, when, weekday)
+
 def _simulate(power, k, outdoor, setpoint_for, hours=36):
     """Simulate a room with known physics and feed the tracker once a minute."""
     from datetime import timedelta

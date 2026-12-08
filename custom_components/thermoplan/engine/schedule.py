@@ -123,3 +123,32 @@ def next_change(
         if abs(target - now_target) >= min_delta:
             return minutes, target
     return None
+
+
+def next_switch(
+    schedule: Schedule,
+    when: datetime,
+    weekday: int | None = None,
+    horizon: int = MINUTES_PER_DAY,
+) -> tuple[int, float | None] | None:
+    """The next time the target changes at all, "off" included: (minutes from now, new target or None).
+
+    Only block starts and ends can change the target, so just those are checked. With a ``weekday``
+    override (a free day) the scan stops at midnight, like ``next_change``.
+    """
+    from datetime import timedelta
+
+    now_target = resolve(schedule, when, weekday).target
+    minute = when.hour * 60 + when.minute
+    today = when.weekday() if weekday is None else weekday
+    limit = minute + horizon if weekday is None else min(minute + horizon, MINUTES_PER_DAY - 1)
+    candidates: set[int] = set()
+    for offset in (-1, 0, 1):
+        base = offset * MINUTES_PER_DAY
+        for block in schedule.days.get((today + offset) % 7, ()):
+            candidates.update((base + block.start, base + block.end))
+    for point in sorted(c for c in candidates if minute < c <= limit):
+        target = resolve(schedule, when + timedelta(minutes=point - minute), weekday).target
+        if target != now_target:
+            return point - minute, target
+    return None

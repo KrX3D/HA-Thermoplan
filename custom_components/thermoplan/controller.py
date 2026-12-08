@@ -33,7 +33,7 @@ from .engine.occupancy import occupied
 from .engine.cutoff import OutdoorCutoff
 from .engine.decision import Decision, Reason, decide
 from .engine.override import DEFAULT_TOLERANCE, Override, is_manual_change
-from .engine.schedule import Resolved, Schedule, next_change, resolve
+from .engine.schedule import Resolved, Schedule, next_change, next_switch, resolve
 from .engine.season import in_season
 from .model import (
     CUTOFF_GLOBAL,
@@ -113,6 +113,10 @@ class RoomRuntime:
     learning: str | None = None  # "preheat" or "coast" while the learned model changes the target
     learn_note: str = ""
     learn_state: dict | None = None
+    next_at: datetime | None = None  # next schedule switch of the schedule in use (within 24 h)
+    next_target: float | None = None  # target after that switch (adjusted); None = off
+    preheat_start: datetime | None = None  # when preheating started or is expected to start
+    preheat_minutes: float | None = None  # learned minutes needed to reach the next target
     unavail_since: datetime | None = None
     unavailable_logged: set = field(default_factory=set)
     device_window: bool = False
@@ -1195,7 +1199,7 @@ class Controller:
             lead = learn.time_to_reach(model, cur, next_target, outdoor)
             if lead is not None and minutes <= min(lead + 5, float(cfg["max_lead"])):
                 note = f"preheating for {at:%H:%M}: about {lead:.0f} min needed from {cur:g} °C"
-                rt.learn_state = {"kind": "preheat", "target": next_target, "until": at, "note": note}
+                rt.learn_state = {"kind": "preheat", "target": next_target, "until": at, "note": note, "start": now, "lead": lead}
                 rt.learning, rt.learn_note = "preheat", note
                 self.log(f"Preheating started: {note}", room.name, kind="learning")
                 return next_target, note
@@ -1210,6 +1214,43 @@ class Controller:
                 self.log(f"Coasting started: {note}", room.name, kind="learning")
                 return next_target, note
         return None
+
+    def _plan_next(
+        self, room: RoomConfig, rt: RoomRuntime, now: datetime, schedule: Schedule | None,
+        free_weekday: int | None, current_target: float | None, offset: float,
+        minimum: float | None, maximum: float | None,
+    ) -> None:
+        """Next schedule switch and the (planned) preheat start, for the room sensor's attributes."""
+        rt.next_at = rt.next_target = rt.preheat_start = rt.preheat_minutes = None
+        if schedule is None:  # no schedule, outside the season or away without an away profile
+            return
+        held = rt.learn_state
+        if held and held["kind"] == "preheat" and now < held["until"]:  # preheating right now
+            rt.next_at, rt.next_target = held["until"], held["target"]
+            rt.preheat_start = held.get("start")
+            rt.preheat_minutes = round(held["lead"]) if held.get("lead") is not None else None
+            return
+        change = next_switch(schedule, now, free_weekday)
+        if change is None:
+            return
+        minutes, raw_next = change
+        rt.next_at = now.replace(second=0, microsecond=0) + timedelta(minutes=minutes)
+        rt.next_target = adjust(raw_next, offset=offset, minimum=minimum, maximum=maximum)[0] if raw_next is not None else None
+        cfg = self.data.settings.feature("learning")
+        cur = self.room_temperature(room)
+        model = self.models.get(room.id)
+        if (
+            rt.next_target is None or current_target is None or cur is None or model is None
+            or not cfg["preheat"] or not self._learning_active(room)
+            or rt.next_target <= current_target + 0.5 or cur >= rt.next_target - 0.2
+            or not model.ready(int(cfg["min_samples"]))
+        ):
+            return
+        lead = learn.time_to_reach(model, cur, rt.next_target, self._outdoor_any(room))
+        if lead is None:
+            return
+        rt.preheat_minutes = round(lead)
+        rt.preheat_start = rt.next_at - timedelta(minutes=min(lead + 5, float(cfg["max_lead"])))
 
     def learning_overview(self) -> dict:
         """Everything the Learning tab shows."""
@@ -1295,6 +1336,11 @@ class Controller:
         learned = self._learned_target(
             room, rt, now, schedule, free_weekday, adjusted,
             offset, room.min_temp if room.limits_enabled else None, room.max_temp if room.limits_enabled else None,
+        )
+        self._plan_next(
+            room, rt, now, schedule if self.season_active and not (away_now and not use_away_profile) else None,
+            free_weekday, adjusted, offset,
+            room.min_temp if room.limits_enabled else None, room.max_temp if room.limits_enabled else None,
         )
         if learned is not None:
             adjusted, learn_text = learned

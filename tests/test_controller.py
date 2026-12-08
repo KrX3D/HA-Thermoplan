@@ -5,6 +5,7 @@ import pytest
 pytest.importorskip("homeassistant")
 
 from homeassistant.config_entries import ConfigSubentryData  # noqa: E402
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (  # noqa: E402
     MockConfigEntry,
     async_mock_service,
@@ -429,6 +430,46 @@ async def test_preheating_starts_early(hass, hass_storage):
     assert controller.runtime[room_id].learning == "preheat"
     assert any(e.get("kind") == "learning" and "Preheating started" in e["message"] for e in controller.events)
 
+    rt = controller.runtime[room_id]
+    assert rt.next_target == 21.0 and rt.preheat_start is not None and rt.preheat_start <= rt.next_at
+    await hass.async_block_till_done()
+    attrs = next(s.attributes for s in hass.states.async_all("sensor") if "next_change" in s.attributes)
+    assert attrs["next_target"] == 21.0
+    assert attrs["preheat_start"] == rt.preheat_start.replace(tzinfo=dt_util.get_default_time_zone()).isoformat()
+
+
+async def test_next_switch_and_planned_preheat_are_exposed(hass, hass_storage):
+    from datetime import timedelta
+
+    from custom_components.thermoplan.controller import local_now
+
+    if local_now().hour * 60 + local_now().minute > 1280:
+        pytest.skip("too close to midnight for this timing test")
+    controller, room_id, _ = await _learning_setup(
+        hass, hass_storage, 17.0, lambda m: [(0, m + 150, 18.0), (m + 150, 1440, 21.0)]
+    )
+    rt = controller.runtime[room_id]
+    assert rt.learning is None  # 150 min away, more than max_lead
+    assert rt.next_target == 21.0
+    assert rt.next_at - local_now() <= timedelta(minutes=150)
+    assert rt.preheat_minutes > 0
+    assert rt.next_at - timedelta(minutes=120) <= rt.preheat_start < rt.next_at
+    await hass.async_block_till_done()
+    attrs = next(s.attributes for s in hass.states.async_all("sensor") if "next_change" in s.attributes)
+    assert attrs["next_change"] == rt.next_at.replace(tzinfo=dt_util.get_default_time_zone()).isoformat()
+    assert attrs["preheat_minutes"] == rt.preheat_minutes
+
+    controller.data.settings.features["learning"]["enabled"] = False
+    await controller.async_evaluate()
+    assert rt.preheat_start is None and rt.next_target == 21.0  # the switch is still shown
+
+
+async def test_next_switch_to_off_has_no_preheat(hass, hass_storage):
+    controller, room_id, _ = await _learning_setup(
+        hass, hass_storage, 17.0, lambda m: [(0, m + 30, 21.0)]
+    )
+    rt = controller.runtime[room_id]
+    assert rt.next_at is not None and rt.next_target is None and rt.preheat_start is None
 
 async def test_coasting_stops_heating_early(hass, hass_storage):
     controller, room_id, calls = await _learning_setup(

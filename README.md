@@ -131,6 +131,7 @@ logger:
 - Each decision is one entry; the command sent to the thermostat is shown beneath it. *Copy log* copies everything shown (one line per event, details indented).
 - Example lines: `Target 26 °C (was 27 °C): schedule (profile 'Home', schedule 'bedroom', block 00:00-07:00)`, `Sent climate.set_temperature {'temperature': 26.0} (thermostat was heat, target 27.0)`, `Manual change detected (21.5 °C on the thermostat, expected 22.0); schedule paused for 60 min`, `Profile changed from 'Home' to 'Away' (presence rule: person.alex changed from 'home' to 'not_home'); 2 manual change(s) cleared`.
 - Each room's target sensor has the attributes `reason`, `schedule_target`, `climate_entity` and `override_until`.
+- It also shows what comes next: `next_change` (time of the next switch in the schedule in use, within 24 h; empty outside the season or while away without an away profile), `next_target` (target after it, `null` = off), and with learning on `preheat_start` (when preheating starts, or started) and `preheat_minutes` (learned heat-up time). Card and panel show it as `17:00 → 21.5 °C · preheat 16:20`.
 
 ### Windows and Better Thermostat
 
@@ -147,7 +148,7 @@ If Better Thermostat switches a thermostat off because a window is open, Thermop
 | `binary_sensor` Away | On while away; use it to trigger your own automations (lights, MQTT, vacuum, notifications) |
 | `binary_sensor` Problem | On while Thermoplan has a warning, attribute `warnings` |
 | `binary_sensor` Free day | On on a holiday or day off found by the free-day sources |
-| `sensor` Target (per room) | Current target, attributes `reason`, `schedule_target`, `override_until` |
+| `sensor` Target (per room) | Current target, attributes `reason`, `schedule_target`, `override_until`, `next_change`, `next_target`, `preheat_start`, `preheat_minutes` |
 
 ## Development
 
