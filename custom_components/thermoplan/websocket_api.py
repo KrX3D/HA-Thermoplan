@@ -9,6 +9,7 @@ import voluptuous as vol
 from homeassistant.util import dt as dt_util
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 
 from .const import DOMAIN
 from .engine.schedule import validate
@@ -317,6 +318,11 @@ async def ws_hold(hass, connection, msg, controller) -> None:
         ids = controller.room_ids(msg.get("rooms"))
     except ValueError as err:
         connection.send_error(msg["id"], "not_found", str(err))
+        return
+    try:
+        controller.check_hold(ids, msg["mode"], msg["value"])
+    except ServiceValidationError as err:
+        connection.send_error(msg["id"], "invalid_format", str(err))
         return
     await controller.async_hold(ids, msg["mode"], msg["value"], msg["minutes"])
     connection.send_result(msg["id"])

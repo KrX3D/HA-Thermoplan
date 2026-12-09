@@ -398,6 +398,43 @@ async def test_hold_service_rejects_unknown_room(hass, hass_storage):
         await hass.services.async_call(DOMAIN, "hold", {"temperature": 20, "offset": 1}, blocking=True)
 
 
+async def test_hold_rejects_values_outside_safe_and_device_range(hass, hass_storage):
+    import pytest
+    from homeassistant.exceptions import ServiceValidationError
+
+    hass.states.async_set(ROOM, "heat", {"temperature": 15, "min_temp": 5, "max_temp": 25})
+    calls = async_mock_service(hass, "climate", "set_temperature")
+    entry = await _setup(hass, hass_storage)
+    controller = entry.runtime_data
+    for data, key in (
+        ({"temperature": 95}, "temperature_out_of_range"),  # typo, above the safe range
+        ({"temperature": 26}, "temperature_out_of_range"),  # above the thermostat's max_temp
+        ({"temperature": 4.5}, "temperature_out_of_range"),  # below the thermostat's min_temp
+        ({"offset": 15}, "offset_out_of_range"),
+    ):
+        with pytest.raises(ServiceValidationError) as err:
+            await hass.services.async_call(DOMAIN, "hold", {**data, "minutes": 10}, blocking=True)
+        assert err.value.translation_key == key
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "boost", {"offset": -11}, blocking=True)
+    assert not controller.holds and not calls
+
+    await hass.services.async_call(DOMAIN, "hold", {"temperature": 25, "minutes": 10}, blocking=True)
+    assert calls[-1].data["temperature"] == 25
+
+
+async def test_offset_hold_is_limited_to_device_range(hass, hass_storage):
+    hass.states.async_set(ROOM, "heat", {"temperature": 15, "max_temp": 22})
+    calls = async_mock_service(hass, "climate", "set_temperature")
+    entry = await _setup(hass, hass_storage)
+    controller = entry.runtime_data
+    room_id = next(iter(controller.rooms))
+    controller.data.room_plans[room_id] = {"Home": "s"}
+    await hass.services.async_call(DOMAIN, "boost", {"offset": 3, "minutes": 30}, blocking=True)
+    assert calls[-1].data["temperature"] == 22.0  # 21 + 3, limited to max_temp
+    assert "limited to 22" in controller.runtime[room_id].adjustments
+
+
 async def _learning_setup(hass, hass_storage, current, blocks_for_minute):
     import pytest
 
@@ -760,6 +797,55 @@ async def test_no_mismatch_warning_when_better_thermostat_drives_the_valve(hass,
     assert any(k.endswith(":mismatch") for k in controller.warnings)
 
 
+async def test_low_battery_warning(hass, hass_storage):
+    from datetime import timedelta
+
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.thermoplan.controller import local_now
+
+    # Better Thermostat drives a Homematic IP TRV (voltage attribute) and lists a sensor battery
+    bt = {"temperature": 19, "current_temperature": 20, "calibrator_health": {"climate.trv": "healthy"},
+          "batteries": '{"sensor.temp": {"battery": "83", "battery_id": "sensor.temp_battery"}}'}
+    hass.states.async_set(ROOM, "heat", bt)
+    hass.states.async_set("climate.trv", "heat", {"temperature": 11.5, "battery": "High", "voltage": 2.1})
+    async_mock_service(hass, "climate", "set_temperature")
+    entry = await _setup(hass, hass_storage)
+    controller = entry.runtime_data
+    room_id = next(iter(controller.rooms))
+    now = local_now()
+
+    # off by default
+    await controller._check_warnings(now)
+    assert f"{room_id}:battery" not in controller.warnings
+
+    controller.data.settings.features["warnings"] = {"enabled": True, "battery": True}
+    await controller._check_warnings(now)
+    assert f"{room_id}:battery" not in controller.warnings  # held for 30 minutes first
+    await controller._check_warnings(now + timedelta(minutes=31))
+    assert "climate.trv (2.1 V)" in controller.warnings[f"{room_id}:battery"]
+
+    # a battery entity on the thermostat's device is found too
+    dev = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, identifiers={("test", "trv")})
+    reg = er.async_get(hass)
+    reg.async_get_or_create("climate", "test", "trv", device_id=dev.id, suggested_object_id="trv_dev")
+    reg.async_get_or_create("sensor", "test", "trv_bat", device_id=dev.id, suggested_object_id="trv_battery")
+    bt["calibrator_health"] = {"climate.trv_dev": "healthy"}
+    hass.states.async_set(ROOM, "heat", bt)
+    hass.states.async_set("climate.trv_dev", "heat", {"temperature": 11.5, "voltage": 2.9})
+    hass.states.async_set("sensor.trv_battery", "9", {"device_class": "battery", "unit_of_measurement": "%"})
+    await controller._check_warnings(now + timedelta(minutes=32))
+    text = controller.warnings[f"{room_id}:battery"]
+    assert text == "Test room: low battery: sensor.trv_battery (9 %)"
+
+    # resolved when the battery is fine again
+    hass.states.async_set("sensor.trv_battery", "100", {"device_class": "battery", "unit_of_measurement": "%"})
+    await controller._check_warnings(now + timedelta(minutes=33))
+    assert f"{room_id}:battery" not in controller.warnings
+    assert controller.runtime[room_id].battery_since is None
+
+
 async def test_log_survives_a_reload_and_can_be_filtered(hass, hass_storage):
     from datetime import timedelta
 
@@ -943,6 +1029,27 @@ async def test_real_thermostat_unavailable_is_logged_and_warned(hass, hass_stora
     assert any("climate.real is available again" in e["message"] for e in controller.events)
 
 
+async def test_not_reached_warning_names_the_likely_cause(hass, hass_storage):
+    from datetime import timedelta
+
+    from custom_components.thermoplan.controller import local_now
+
+    # uncalibrated Better Thermostat: the TRV gets the target, measures the radiator's heat and barely opens
+    hass.states.async_set(ROOM, "heat", {"temperature": 21, "current_temperature": 18.5, "hvac_action": "idle"})
+    hass.states.async_set("climate.real", "auto", {"temperature": 21, "current_temperature": 21.5, "level": 0.35})
+    async_mock_service(hass, "climate", "set_temperature")
+    entry = await _setup(hass, hass_storage, {"real_enabled": True, "real_entity": "climate.real"})
+    controller = entry.runtime_data
+    room_id = next(iter(controller.rooms))
+    controller.data.room_plans[room_id] = {"Home": "s"}
+    await controller.async_evaluate()
+    controller.runtime[room_id].unreach_since = local_now() - timedelta(hours=4)
+    await controller.async_evaluate()
+    text = controller.warnings[f"{room_id}:unreachable"]
+    assert "Likely cause: valve only 35 % open; radiator thermostat setpoint equals the target (21 °C)" in text
+    assert "measures 21.5 °C" in text
+
+
 async def test_set_season_from_card(hass: HomeAssistant, hass_storage, hass_ws_client) -> None:
     """thermoplan/set_season changes only the season, without a reload, and the sensor shows start/end."""
     from homeassistant.helpers import entity_registry as er
@@ -977,3 +1084,135 @@ async def test_set_season_from_card(hass: HomeAssistant, hass_storage, hass_ws_c
         reply = await client.receive_json()
         assert not reply["success"] and reply["error"]["code"] == "invalid", (start, end)
     assert controller.data.settings.season_start == (9, 15)
+
+
+async def test_warnings_and_notifications_use_the_language_of_home_assistant(hass, hass_storage):
+    from datetime import timedelta
+
+    from custom_components.thermoplan.controller import local_now
+
+    hass.config.language = "de"
+    hass.states.async_set(ROOM, "heat", {"temperature": 21, "current_temperature": 15, "hvac_action": "idle"})
+    async_mock_service(hass, "climate", "set_temperature")
+    entry = await _setup(hass, hass_storage)
+    controller = entry.runtime_data
+    room_id = next(iter(controller.rooms))
+    controller.data.room_plans[room_id] = {"Home": "s"}
+    controller.data.settings.features["warnings"] = {"enabled": True, "notify": True}
+    sent = []
+
+    async def notify(title, message):
+        sent.append(message)
+
+    controller.async_notify = notify
+    await controller.async_evaluate()
+    controller.runtime[room_id].unreach_since = local_now() - timedelta(hours=4, minutes=30)
+    await controller.async_evaluate()
+    text = controller.warnings[f"{room_id}:unreachable"]
+    assert "die Solltemperatur von 21 °C wird seit 4,5 h nicht erreicht" in text
+    assert text.endswith("Wahrscheinliche Ursache: Thermostat meldet „idle“, heizt nicht")
+    assert sent == [text]
+    # the log stays English like all its other events
+    assert any(e["message"].startswith("Warning:") and "has not been reached for 4.5 h. Likely cause: the thermostat reports idle" in e["message"]
+               for e in controller.events)
+
+    hass.states.async_set(ROOM, "heat", {"temperature": 21, "current_temperature": 20.8})
+    await controller.async_evaluate()
+    assert any(e["message"].startswith("Resolved:") and "has not been reached" in e["message"] for e in controller.events)
+
+
+async def test_window_notification_text_is_translated(hass, hass_storage):
+    hass.config.language = "de"
+    entry = await _setup(hass, hass_storage)
+    text, logged = await entry.runtime_data.async_texts(
+        "window_open_too_long", {"minutes": 12, "sensors": "Fenster links"}, {}
+    )
+    assert text == "Fenster seit 12 min offen (Fenster links)"
+    assert logged == "Window open for 12 min (Fenster links)"
+
+
+async def test_messages_exist_in_english_and_german():
+    import json
+    import re
+    from pathlib import Path
+
+    folder = Path(__file__).parent.parent / "custom_components" / "thermoplan" / "translations"
+    en, de = (json.loads((folder / f"{lang}.json").read_text("utf-8"))["exceptions"] for lang in ("en", "de"))
+    assert en.keys() == de.keys()
+    for key in en:
+        assert set(re.findall(r"{(\w+)}", en[key]["message"])) == set(re.findall(r"{(\w+)}", de[key]["message"])), key
+
+
+async def _heat_up(hass, controller, room, start, minutes, real_setpoint=None, from_minute=0):
+    """Feed the learner a heat-up of 2 °C per hour (setpoint 22 °C), one observation per minute."""
+    from datetime import timedelta
+
+    rt = controller.runtime[room.id]
+    for i in range(from_minute, minutes + 1):
+        hass.states.async_set(ROOM, "heat", {"temperature": 22, "current_temperature": round(18 + i / 30, 2)})
+        if real_setpoint is not None:
+            hass.states.async_set("climate.real", "heat", {"temperature": real_setpoint, "current_temperature": 18})
+        await controller._learn_sample(room, rt, start + timedelta(minutes=i))
+    # neither heating nor idle: ends the segment and stores its sample
+    hass.states.async_set(ROOM, "heat", {"temperature": 30, "current_temperature": 30})
+    await controller._learn_sample(room, rt, start + timedelta(minutes=minutes + 1))
+    return controller.data.learning.get(room.id, {}).get("samples", [])
+
+
+async def _learning_room(hass, hass_storage, room_data=None):
+    from datetime import timedelta
+
+    hass.states.async_set(ROOM, "heat", {"temperature": 22, "current_temperature": 18})
+    hass.states.async_set("climate.real", "heat", {"temperature": 22, "current_temperature": 18})
+    async_mock_service(hass, "climate", "set_temperature")
+    entry = await _setup(hass, hass_storage, room_data)
+    controller = entry.runtime_data
+    controller.data.settings.features = {"learning": {"enabled": True}}
+    controller._started_at -= timedelta(hours=1)
+    return controller, next(iter(controller.rooms.values()))
+
+
+async def test_learns_a_normal_heat_up(hass, hass_storage):
+    from custom_components.thermoplan.controller import local_now
+
+    controller, room = await _learning_room(hass, hass_storage, {"real_enabled": True, "real_entity": "climate.real"})
+    samples = await _heat_up(hass, controller, room, local_now(), 60, real_setpoint=22)
+    assert [s["kind"] for s in samples] == ["heat"]
+
+
+async def test_no_learning_while_the_real_thermostat_does_not_follow(hass, hass_storage):
+    from custom_components.thermoplan.controller import local_now
+
+    # Better Thermostat restarting parks the valves at 5.5 °C: the room heats far slower than it could
+    controller, room = await _learning_room(hass, hass_storage, {"real_enabled": True, "real_entity": "climate.real"})
+    samples = await _heat_up(hass, controller, room, local_now(), 60, real_setpoint=5.5)
+    assert samples == []
+    assert controller.runtime[room.id].learn_paused.startswith("the real thermostat does not follow")
+    assert any(e.get("kind") == "learning" and "Learning paused" in e["message"] for e in controller.events)
+
+
+async def test_no_learning_while_starting_or_unavailable(hass, hass_storage):
+    from datetime import timedelta
+
+    from custom_components.thermoplan.controller import local_now
+
+    controller, room = await _learning_room(hass, hass_storage)
+    rt = controller.runtime[room.id]
+    # Thermoplan itself has just started
+    controller._started_at = start = local_now()
+    assert await _heat_up(hass, controller, room, start, 13) == []
+    assert rt.learn_paused == "starting"
+    # the thermostat drops out in the middle of a heat-up and comes back
+    controller._started_at -= timedelta(hours=1)
+    start = local_now()
+    rt.tracker.update(start, None, None, None)
+    hass.states.async_set(ROOM, "unavailable", {})
+    await controller._learn_sample(room, rt, start)
+    assert rt.learn_paused == f"{ROOM} unavailable"
+    # the first 15 minutes after it returns are ignored; a 14 minute rest is too short for a sample
+    assert await _heat_up(hass, controller, room, start + timedelta(minutes=1), 15) == []
+    assert rt.learn_paused == "thermostat starting up again" or rt.learn_paused is None
+    # afterwards the heat-up is learned again, starting from when the thermostat settled
+    samples = await _heat_up(hass, controller, room, start, 60, from_minute=16)
+    assert len(samples) == 1 and samples[0]["minutes"] == 44
+    assert rt.learn_paused is None

@@ -41,7 +41,8 @@ FEATURE_DEFAULTS: dict[str, dict[str, Any]] = {
     "calendar_away": {"enabled": False, "entity": None, "match": "Urlaub"},
     "forecast": {"enabled": False, "entity": None, "max_temp": 18.0},
     "learning": {"enabled": False, "preheat": True, "coast": True, "max_lead": 120, "coast_margin": 0.3, "min_samples": 3, "coast_min_block": 45},
-    "warnings": {"enabled": True, "notify": False, "unreachable_hours": 3, "unavailable_minutes": 30, "mismatch": 2.0},
+    "warnings": {"enabled": True, "notify": False, "unreachable_hours": 3, "unavailable_minutes": 30, "mismatch": 2.0,
+                 "battery": False, "battery_percent": 20, "battery_voltage": 2.4},
     "log": {"days": 7},  # how many days the Log tab keeps (1 to 30), kept across restarts
     "boost": {"enabled": True, "offset": 2.0, "minutes": 60, "fallback": 20.0},  # one-tap boost on the Overview
 }
