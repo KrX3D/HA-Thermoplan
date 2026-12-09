@@ -1216,3 +1216,93 @@ async def test_no_learning_while_starting_or_unavailable(hass, hass_storage):
     samples = await _heat_up(hass, controller, room, start, 60, from_minute=16)
     assert len(samples) == 1 and samples[0]["minutes"] == 44
     assert rt.learn_paused is None
+
+
+async def test_warning_when_better_thermostat_is_not_followed(hass, hass_storage):
+    from datetime import timedelta
+
+    from custom_components.thermoplan.controller import local_now
+
+    # 2026-12-03: PID asked for 100 %, the Homematic IP TRV only got the room target and kept its valve half open
+    bt = {"temperature": 22, "current_temperature": 20.5, "hvac_action": "heating",
+          "calibration_balance": '{"climate.real": {"valve%": 100}}', "calibrator_health": {"climate.real": "healthy"}}
+    trv = {"temperature": 22, "current_temperature": 23.5, "level": 0.4, "valve": 4, "hvac_action": "heating"}
+    hass.states.async_set(ROOM, "heat", bt)
+    hass.states.async_set("climate.real", "heat", trv)
+    async_mock_service(hass, "climate", "set_temperature")
+    entry = await _setup(hass, hass_storage, {"real_enabled": True, "real_entity": "climate.real"})
+    controller = entry.runtime_data
+    room_id = next(iter(controller.rooms))
+    rt = controller.runtime[room_id]
+    now = local_now()
+    controller._started_at = now - timedelta(days=1)
+
+    controller._check_bt_effect(now)
+    assert rt.bt_no_effect_since == now
+    await controller._check_warnings(now)
+    assert not any(k.endswith(":bt_no_effect") for k in controller.warnings)  # not for 60 min yet
+    assert not controller.bt_ignored(rt, now)
+
+    later = now + timedelta(minutes=61)
+    controller._check_bt_effect(later)
+    assert rt.bt_no_effect_since == now
+    assert controller.bt_ignored(rt, later)
+    assert "Better Thermostat" in controller._learning_pause(controller.rooms[room_id], rt, later)
+    await controller._check_warnings(later)
+    text = controller.warnings[f"{room_id}:bt_no_effect"]
+    assert "100 %" in text and "valve only 40 % open" in text and "22 °C at 23.5 °C" in text
+    assert "Target Temperature Based" in text
+
+    # the TRV now follows (setpoint raised above its reading): cleared at once
+    hass.states.async_set("climate.real", "heat", {**trv, "temperature": 30.5})
+    controller._check_bt_effect(later)
+    await controller._check_warnings(later)
+    assert rt.bt_no_effect_since is None
+    assert not any(k.endswith(":bt_no_effect") for k in controller.warnings)
+
+
+async def test_bt_not_followed_skipped_and_device_hint(hass, hass_storage):
+    from datetime import timedelta
+
+    from custom_components.thermoplan.controller import local_now
+
+    bt = {"temperature": 22, "current_temperature": 20.5,
+          "calibration_balance": {"climate.real": {"valve%": 100}}, "calibrator_health": {"climate.real": "healthy"}}
+    trv = {"temperature": 10, "current_temperature": 21, "level": 0}
+    hass.states.async_set(ROOM, "heat", bt)
+    hass.states.async_set("climate.real", "heat", trv)
+    async_mock_service(hass, "climate", "set_temperature")
+    entry = await _setup(hass, hass_storage, {"real_enabled": True, "real_entity": "climate.real"})
+    controller = entry.runtime_data
+    room_id = next(iter(controller.rooms))
+    rt = controller.runtime[room_id]
+    now = local_now()
+
+    controller._started_at = now  # still starting
+    controller._check_bt_effect(now)
+    assert rt.bt_no_effect_since is None
+    controller._started_at = now - timedelta(days=1)
+    hass.states.async_set(ROOM, "heat", {**bt, "window_open": True})  # Better Thermostat's window
+    controller._check_bt_effect(now)
+    assert rt.bt_no_effect_since is None
+    hass.states.async_set(ROOM, "heat", {**bt, "calibration_balance": "{broken"})  # no demand known
+    controller._check_bt_effect(now)
+    assert rt.bt_no_effect_since is None
+    hass.states.async_set("climate.real", "unavailable", trv)
+    hass.states.async_set(ROOM, "heat", bt)
+    controller._check_bt_effect(now)
+    assert rt.bt_no_effect_since is None
+
+    # the TRV is not healthy: point at batteries and radio instead of the calibration
+    hass.states.async_set("climate.real", "heat", trv)
+    hass.states.async_set(ROOM, "heat", {**bt, "calibrator_health": {"climate.real": "degraded"}})
+    controller._check_bt_effect(now)
+    rt.bt_no_effect_since = now - timedelta(minutes=90)  # the state changes above evaluate on their own
+    await controller._check_warnings(now)
+    text = controller.warnings[f"{room_id}:bt_no_effect"]
+    assert "batteries" in text and "Target Temperature Based" not in text
+
+    # the warnings switch off: nothing shown
+    controller.data.settings.features["warnings"] = {**controller.data.settings.feature("warnings"), "enabled": False}
+    await controller._check_warnings(now)
+    assert controller.warnings == {}

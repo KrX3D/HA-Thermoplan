@@ -208,6 +208,8 @@
     "warning_mismatch": { "message": "{room}: the real thermostat differs by {gap} °C from the room thermostat" },
     "warning_unreachable_cause": { "message": "{room}: {current} °C, the target of {target} °C has not been reached for {hours} h. Likely cause: {cause}" },
     "warning_battery": { "message": "{room}: low battery: {items}" },
+    "warning_bt_no_effect": { "message": "{room}: Better Thermostat asks for {demand} % heat, but the radiator thermostat {entity} has not followed for {minutes} min ({cause}). It probably cannot take a valve position from Home Assistant: in Better Thermostat, Configure, set the calibration type to \"Target Temperature Based\" and a calibration mode other than \"PID Controller\" (e.g. \"(AI) Time Based (Default)\" or \"Aggressive\"). Then reset learning for this room." },
+    "warning_bt_no_effect_device": { "message": "{room}: Better Thermostat asks for {demand} % heat, but the radiator thermostat {entity} has not followed for {minutes} min ({cause}). Better Thermostat reports it as not healthy or its battery is low, so it may not receive the commands: check the batteries and the radio connection." },
     "cause_valve_full": { "message": "valve fully open ({valve} %), the radiator or flow temperature may be too weak" },
     "cause_valve": { "message": "valve only {valve} % open" },
     "cause_setpoint_same": { "message": "radiator thermostat setpoint equals the target ({setpoint} °C), Better Thermostat does not seem to calibrate it" },
@@ -215,6 +217,8 @@
     "cause_device_warm": { "message": "radiator thermostat measures {reading} °C and considers its setpoint reached" },
     "cause_idle": { "message": "the thermostat reports idle, not heating" },
     "cause_off": { "message": "the thermostat reports off, not heating" },
+    "cause_trv_setpoint": { "message": "its setpoint is {setpoint} °C at {reading} °C measured" },
+    "cause_trv_silent": { "message": "it reports neither a valve opening nor a setpoint" },
     "window_open_too_long": { "message": "Window open for {minutes} min ({sensors})" },
     "temperature_out_of_range": {
       "message": "{value} °C is outside the range {min}-{max} °C that the thermostats of {room} accept."

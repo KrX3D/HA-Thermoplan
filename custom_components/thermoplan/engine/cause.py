@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any
 
@@ -66,3 +67,62 @@ def unreached_cause(
     if not hints and room_action in ("idle", "off"):
         hints.append((f"cause_{room_action}", {}))
     return hints
+
+
+# Better Thermostat asks for heat, but the real thermostat does not follow (e.g. a calibration that
+# sets a valve position the TRV cannot take from Home Assistant)
+BT_DEMAND = 80.0  # valve % Better Thermostat asks for, at or above: it really wants heat
+TRV_FOLLOWS_VALVE = 0.6  # valve opening at or above: the TRV follows
+TRV_FOLLOWS_SETPOINT = 1.0  # TRV setpoint this much above its own reading: its regulator opens
+
+
+def bt_demand(bt: Mapping[str, Any], trv: str, room_temperature: float | None) -> float | None:
+    """Valve % Better Thermostat asks of ``trv``, None if it does not say.
+
+    From ``calibration_balance`` (``{trv: {"valve%": N}}``, a dict or JSON string). When Better Thermostat
+    does not list the TRV at all (older versions): 100 while it reports heating and its target is at least
+    1 °C above the room. When it lists the TRV without a valve % it is unknown.
+    """
+    listed = False
+    for attr in ("calibration_balance", "calibrator_health"):
+        value = bt.get(attr)
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                value = None
+        if isinstance(value, dict) and trv in value:
+            listed = True
+            if attr == "calibration_balance" and isinstance(value[trv], dict):
+                demand = _num(value[trv].get("valve%"))
+                if demand is not None:
+                    return demand
+    if listed:
+        return None  # Better Thermostat controls the TRV but does not say how much: its own regulation decides
+    target = _num(bt.get("temperature"))
+    if (
+        bt.get("hvac_action") == "heating" and target is not None
+        and room_temperature is not None and target >= room_temperature + 1.0
+    ):
+        return 100.0
+    return None
+
+
+def trv_follows(real: Mapping[str, Any]) -> bool:
+    """The real thermostat heats: its valve is open, its setpoint is above its own reading, or (without a
+    reported valve) it says it is heating."""
+    valve = valve_opening(real)
+    if valve is not None and valve >= TRV_FOLLOWS_VALVE:
+        return True
+    setpoint, reading = _num(real.get("temperature")), _num(real.get("current_temperature"))
+    if setpoint is not None and reading is not None and setpoint >= reading + TRV_FOLLOWS_SETPOINT:
+        return True
+    return valve is None and real.get("hvac_action") == "heating"
+
+
+def bt_not_followed(bt: Mapping[str, Any], trv: str, real: Mapping[str, Any], room_temperature: float | None) -> float | None:
+    """The valve % Better Thermostat asks for when it is at least BT_DEMAND and the TRV does not follow, else None."""
+    demand = bt_demand(bt, trv, room_temperature)
+    if demand is None or demand < BT_DEMAND or trv_follows(real):
+        return None
+    return demand

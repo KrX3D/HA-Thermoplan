@@ -102,6 +102,7 @@ def _room(controller: Controller, room_id: str, now: datetime) -> dict[str, Any]
             "unavailable_since": _iso(rt.unavail_since),
             "unreached_since": _iso(rt.unreach_since),
             "mismatch_since": _iso(rt.mismatch_since),
+            "bt_no_effect_since": _iso(rt.bt_no_effect_since),
             "heating": rt.stat_heating,
         }
     return out

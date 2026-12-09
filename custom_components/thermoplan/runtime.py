@@ -90,6 +90,8 @@ class RoomRuntime:
     occ_settled: bool | None = None
     unreach_since: datetime | None = None
     mismatch_since: datetime | None = None
+    bt_no_effect_since: datetime | None = None  # Better Thermostat asks for heat the real thermostat does not give since
+    bt_no_effect: tuple | None = None  # (valve % asked for, real thermostat attributes) while it lasts
     battery_since: datetime | None = None  # a low battery is reported since
     real_unavail_since: datetime | None = None  # the optional real thermostat is unavailable since
     tracker: learn.SegmentTracker = field(default_factory=learn.SegmentTracker)
