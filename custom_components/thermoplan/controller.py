@@ -122,7 +122,8 @@ class Controller(
         self._presence_cancel: Callable[[], None] | None = None
         self.holds: list[Hold] = []
         self.models: dict[str, learn.Model] = {}
-        self.warnings: dict[str, str] = {}
+        self.warnings: dict[str, str] = {}  # id -> text in Home Assistant's language
+        self.warnings_logged: dict[str, str] = {}  # the same in English, for the log
         self._unsubs: list[Callable[[], None]] = []
 
     def log(self, message: str, room: str | None = None, level: int = logging.INFO, kind: str | None = None) -> dict:
@@ -869,8 +870,10 @@ class Controller(
         open_for = now - rt.window_since
         if room.window_too_long and not rt.window_notified and open_for >= timedelta(minutes=room.window_too_long):
             rt.window_notified = True
-            text = f"Window open for {int(open_for.total_seconds() // 60)} min ({', '.join(open_names)})"
-            self.log(text, room.name, logging.WARNING)
+            text, logged = await self.async_texts(
+                "window_open_too_long", {"minutes": int(open_for.total_seconds() // 60), "sensors": ", ".join(open_names)}, {}
+            )
+            self.log(logged, room.name, logging.WARNING)
             if room.window_notify:
                 await self.async_notify(f"Thermoplan: {room.name}", text)
         if room.window_mode == "observe":

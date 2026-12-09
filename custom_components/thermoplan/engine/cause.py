@@ -6,6 +6,9 @@ from collections.abc import Mapping
 from typing import Any
 
 # valve opening attributes of real thermostats: name -> scale (value / scale = 0..1)
+# a hint: message key (``exceptions`` in the translations) and its numbers (value, format spec)
+Hint = tuple[str, dict[str, tuple[float, str]]]
+
 VALVE_ATTRS = (("level", 1.0), ("valve_position", 100.0), ("pi_heating_demand", 100.0))
 VALVE_OPEN = 0.9  # at or above: the valve counts as fully open
 SETPOINT_SAME = 0.5  # real setpoint within this of the target: Better Thermostat does not calibrate
@@ -35,7 +38,7 @@ def unreached_cause(
     real: Mapping[str, Any] | None = None,
     bt_valve_control: bool = False,
     room_action: str | None = None,
-) -> list[str]:
+) -> list[Hint]:
     """Hints why a room stays below its target, most telling first; empty when nothing stands out.
 
     ``target`` is the room thermostat's setpoint, ``current`` the room temperature, ``real`` the attributes
@@ -43,26 +46,23 @@ def unreached_cause(
     drives the real setpoint as a valve actuator (then the setpoint says nothing), ``room_action`` the room
     thermostat's hvac_action.
     """
-    hints: list[str] = []
+    hints: list[Hint] = []
     if real is not None:
         valve = valve_opening(real)
         if valve is not None:
             if valve >= VALVE_OPEN:
-                hints.append(f"valve fully open ({valve * 100:.0f} %), the radiator or flow temperature may be too weak")
+                hints.append(("cause_valve_full", {"valve": (valve * 100, ".0f")}))
             else:
-                hints.append(f"valve only {valve * 100:.0f} % open")
+                hints.append(("cause_valve", {"valve": (valve * 100, ".0f")}))
         setpoint = _num(real.get("temperature"))
         reading = _num(real.get("current_temperature"))
         if setpoint is not None and not bt_valve_control and (valve is None or valve < VALVE_OPEN):
             if abs(setpoint - target) < SETPOINT_SAME:
-                hints.append(
-                    f"radiator thermostat setpoint equals the target ({setpoint:g} °C), "
-                    "Better Thermostat does not seem to calibrate it"
-                )
+                hints.append(("cause_setpoint_same", {"setpoint": (setpoint, "g")}))
             elif setpoint < target:
-                hints.append(f"radiator thermostat setpoint {setpoint:g} °C is below the target")
+                hints.append(("cause_setpoint_low", {"setpoint": (setpoint, "g")}))
             if reading is not None and reading >= current + WARM_DEVICE and reading >= setpoint - 0.2:
-                hints.append(f"radiator thermostat measures {reading:g} °C and considers its setpoint reached")
+                hints.append(("cause_device_warm", {"reading": (reading, "g")}))
     if not hints and room_action in ("idle", "off"):
-        hints.append(f"the thermostat reports {room_action}, not heating")
+        hints.append((f"cause_{room_action}", {}))
     return hints

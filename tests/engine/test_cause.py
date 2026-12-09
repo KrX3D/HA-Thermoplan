@@ -12,19 +12,19 @@ def test_valve_opening_scales():
 def test_uncalibrated_better_thermostat():
     # the case found by hand: TRV setpoint = target, it measures the radiator's heat, valve barely open
     hints = unreached_cause(21, 18.5, real={"temperature": 21, "current_temperature": 21.2, "level": 0.35})
-    assert hints[0] == "valve only 35 % open"
-    assert "setpoint equals the target (21 °C)" in hints[1]
-    assert "measures 21.2 °C" in hints[2]
+    assert hints[0] == ("cause_valve", {"valve": (35.0, ".0f")})
+    assert hints[1] == ("cause_setpoint_same", {"setpoint": (21.0, "g")})
+    assert hints[2] == ("cause_device_warm", {"reading": (21.2, "g")})
 
 
 def test_fully_open_valve_points_at_the_radiator():
     hints = unreached_cause(21, 18, real={"temperature": 21, "current_temperature": 18.5, "level": 1})
-    assert hints == ["valve fully open (100 %), the radiator or flow temperature may be too weak"]
+    assert hints == [("cause_valve_full", {"valve": (100.0, ".0f")})]
 
 
 def test_setpoint_below_target():
     hints = unreached_cause(21, 18, real={"temperature": 19})
-    assert hints == ["radiator thermostat setpoint 19 °C is below the target"]
+    assert hints == [("cause_setpoint_low", {"setpoint": (19.0, "g")})]
 
 
 def test_calibrated_setpoint_says_nothing():
@@ -33,10 +33,10 @@ def test_calibrated_setpoint_says_nothing():
 
 def test_bt_valve_control_ignores_the_setpoint():
     hints = unreached_cause(21, 18, real={"temperature": 21, "current_temperature": 22, "level": 0.2}, bt_valve_control=True)
-    assert hints == ["valve only 20 % open"]
+    assert hints == [("cause_valve", {"valve": (20.0, ".0f")})]
 
 
 def test_room_thermostat_idle_without_real_device():
-    assert unreached_cause(21, 18, room_action="idle") == ["the thermostat reports idle, not heating"]
+    assert unreached_cause(21, 18, room_action="idle") == [("cause_idle", {})]
     assert unreached_cause(21, 18, room_action="heating") == []
     assert unreached_cause(21, 18) == []
