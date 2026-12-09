@@ -202,6 +202,20 @@
     }
   },
   "exceptions": {
+    "warning_unavailable": { "message": "{room}: the thermostat has been unavailable for {minutes} min" },
+    "warning_real_unavailable": { "message": "{room}: the real thermostat {entity} has been unavailable for {minutes} min" },
+    "warning_unreachable": { "message": "{room}: {current} °C, the target of {target} °C has not been reached for {hours} h" },
+    "warning_mismatch": { "message": "{room}: the real thermostat differs by {gap} °C from the room thermostat" },
+    "warning_unreachable_cause": { "message": "{room}: {current} °C, the target of {target} °C has not been reached for {hours} h. Likely cause: {cause}" },
+    "warning_battery": { "message": "{room}: low battery: {items}" },
+    "cause_valve_full": { "message": "valve fully open ({valve} %), the radiator or flow temperature may be too weak" },
+    "cause_valve": { "message": "valve only {valve} % open" },
+    "cause_setpoint_same": { "message": "radiator thermostat setpoint equals the target ({setpoint} °C), Better Thermostat does not seem to calibrate it" },
+    "cause_setpoint_low": { "message": "radiator thermostat setpoint {setpoint} °C is below the target" },
+    "cause_device_warm": { "message": "radiator thermostat measures {reading} °C and considers its setpoint reached" },
+    "cause_idle": { "message": "the thermostat reports idle, not heating" },
+    "cause_off": { "message": "the thermostat reports off, not heating" },
+    "window_open_too_long": { "message": "Window open for {minutes} min ({sensors})" },
     "temperature_out_of_range": {
       "message": "{value} °C is outside the range {min}-{max} °C that the thermostats of {room} accept."
     },
