@@ -115,6 +115,22 @@ class WarningsMixin:
             room_action=state.attributes.get("hvac_action"),
         )
 
+    def real_setpoint_gap(self, room: RoomConfig, state: Any) -> float | None:
+        """How far the real thermostat's setpoint is from the room thermostat's (``state``).
+
+        None when there is nothing to compare: no real thermostat, either one off or without a setpoint,
+        or Better Thermostat moves the real setpoint on purpose (valve control), so they never match.
+        """
+        if not room.real_enabled or not room.real_entity or state.state == STATE_OFF:
+            return None
+        real = self.hass.states.get(room.real_entity)
+        if real is None or real.state == STATE_OFF or self.bt_drives_setpoint(room):
+            return None
+        try:
+            return abs(float(real.attributes["temperature"]) - float(state.attributes["temperature"]))
+        except (KeyError, TypeError, ValueError):
+            return None
+
     def _check_real(self, now: datetime) -> None:
         """Log when a room's real thermostat becomes unavailable and when it is back.
 
@@ -199,21 +215,12 @@ class WarningsMixin:
                     active[f"{room.id}:unreachable"] = text
             else:
                 rt.unreach_since = None
-            # the real device does not follow Better Thermostat; skipped when Better Thermostat
-            # moves the real setpoint on purpose (valve control), as the setpoints then never match
-            if room.real_enabled and room.real_entity and not self.bt_drives_setpoint(room):
-                real = self.hass.states.get(room.real_entity)
-                try:
-                    gap = abs(float(real.attributes["temperature"]) - float(state.attributes["temperature"])) if real is not None else None
-                except (KeyError, TypeError, ValueError):
-                    gap = None
-                real_off = real is not None and real.state == STATE_OFF
-                if gap is not None and gap >= float(cfg["mismatch"]) and state.state != STATE_OFF and not window and not real_off:
-                    rt.mismatch_since = rt.mismatch_since or now
-                    if (now - rt.mismatch_since) >= timedelta(minutes=30):
-                        active[f"{room.id}:mismatch"] = f"{room.name}: the real thermostat differs by {gap:g} °C from the room thermostat"
-                else:
-                    rt.mismatch_since = None
+            # the real device does not follow Better Thermostat
+            gap = self.real_setpoint_gap(room, state)
+            if gap is not None and gap >= float(cfg["mismatch"]) and not window:
+                rt.mismatch_since = rt.mismatch_since or now
+                if (now - rt.mismatch_since) >= timedelta(minutes=30):
+                    active[f"{room.id}:mismatch"] = f"{room.name}: the real thermostat differs by {gap:g} °C from the room thermostat"
             else:
                 rt.mismatch_since = None
         # swap before awaiting the notifications: an evaluation running meanwhile must see the new
