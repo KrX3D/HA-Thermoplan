@@ -10,7 +10,7 @@ from .engine import learning as learn
 from .engine.adjust import adjust
 from .engine.schedule import Schedule, next_change
 from .model import RoomConfig
-from .runtime import RoomRuntime
+from .runtime import LEARN_SETTLE, RoomRuntime
 
 
 class LearningMixin:
@@ -36,25 +36,56 @@ class LearningMixin:
     def _learning_active(self, room: RoomConfig) -> bool:
         return bool(self.data.settings.feature("learning")["enabled"] and room.learn_enabled)
 
+    def _learning_pause(self, room: RoomConfig, rt: RoomRuntime, now: datetime) -> str | None:
+        """Why the room's data must not be learned right now; None when it can be.
+
+        Heat-ups while a window is open, a thermostat is unavailable or still starting, or the real
+        thermostat does not follow would teach far too long heat-up times.
+        """
+        if rt.window_since is not None or self.device_window_open(room):
+            return "window open"
+        entities = [*room.climates, *([room.real_entity] if room.real_enabled and room.real_entity else [])]
+        states = [self.hass.states.get(entity) for entity in entities]
+        down = [e for e, st in zip(entities, states) if st is None or st.state in (STATE_UNAVAILABLE, STATE_UNKNOWN)]
+        if down:
+            rt.learn_settle_until = now + LEARN_SETTLE
+            return f"{', '.join(down)} unavailable"
+        if self._started_at is not None and now - self._started_at < LEARN_SETTLE:
+            return "starting"
+        if rt.learn_settle_until is not None:
+            if now < rt.learn_settle_until:
+                return "thermostat starting up again"
+            rt.learn_settle_until = None
+        gap = self.real_setpoint_gap(room, states[0])
+        if gap is not None and gap >= float(self.data.settings.feature("warnings")["mismatch"]):
+            return f"the real thermostat does not follow (setpoint differs by {gap:g} °C)"
+        return None
+
     async def _learn_sample(self, room: RoomConfig, rt: RoomRuntime, now: datetime) -> None:
         """Feed the segment tracker with what the thermostat does right now."""
         if not self._learning_active(room):
             rt.tracker = learn.SegmentTracker()
+            rt.learn_paused = None
             return
-        state = next((st for st in map(self.hass.states.get, room.climates)
-                      if st is not None and st.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)), None)
-        if state is None:
-            return
+        pause = self._learning_pause(room, rt, now)
+        if pause != rt.learn_paused:
+            # the window and Thermoplan's own start are logged elsewhere or expected
+            quiet = {pause, rt.learn_paused} <= {None, "window open", "starting"}
+            if not quiet:
+                self.log(f"Learning paused: {pause}" if pause else "Learning resumed", room.name, kind="learning")
+            rt.learn_paused = pause
         current = self.room_temperature(room)
-        if current is None:
-            return
-        try:
-            setpoint = float(state.attributes.get("temperature"))
-        except (TypeError, ValueError):
-            setpoint = None
-        kind = learn.classify(state.state, current, setpoint, self._heating_signal(room) or state.attributes.get("hvac_action"))
-        sample = rt.tracker.update(now, kind, current, self._outdoor_any(room),
-                                   valid=rt.window_since is None and not self.device_window_open(room))
+        if pause is not None or current is None:
+            # ends the running segment; what was measured before the pause is still a valid sample
+            sample = rt.tracker.update(now, None, None, None, valid=False)
+        else:
+            state = self.hass.states.get(room.climates[0])
+            try:
+                setpoint = float(state.attributes.get("temperature"))
+            except (TypeError, ValueError):
+                setpoint = None
+            kind = learn.classify(state.state, current, setpoint, self._heating_signal(room) or state.attributes.get("hvac_action"))
+            sample = rt.tracker.update(now, kind, current, self._outdoor_any(room))
         if sample is None:
             return
         entry = self.data.learning.setdefault(room.id, {"samples": []})

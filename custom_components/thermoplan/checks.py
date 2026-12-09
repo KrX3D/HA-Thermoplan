@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timedelta
+from typing import Any
 
 from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.exceptions import HomeAssistantError
@@ -13,8 +14,22 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.translation import async_get_translations
 
 from .const import DOMAIN
+from .engine import battery
+from .engine.cause import Hint, unreached_cause
 from .model import RoomConfig, entity_references
 from .runtime import MISSING_PREFIX, STARTUP_GRACE
+
+BATTERY_HOLD = timedelta(minutes=30)
+
+
+def _json_dict(value: object) -> dict:
+    """An attribute that is a dict or a JSON string of one (Better Thermostat uses both)."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
 
 
 Numbers = dict[str, tuple[float, str]]
@@ -63,27 +78,102 @@ class WarningsMixin:
         language, local, english = await self.async_message_sets()
         return render(local, key, placeholders, numbers, language), render(english, key, placeholders, numbers, "en")
 
-    def bt_drives_setpoint(self, room: RoomConfig) -> bool:
-        """Better Thermostat sets the real thermostat's setpoint itself, so it differs from the room target.
+    def bt_trvs(self, room: RoomConfig) -> set[str]:
+        """The real thermostats Better Thermostat controls for the room's thermostats.
 
-        Newer Better Thermostat versions (`control_mode` optimal / PID) use the TRV setpoint as a valve
-        actuator (e.g. 6.5 to close, 30.5 to open) and list the TRVs they control in `calibration_balance`
-        (a JSON string) and `calibrator_health`.
+        Newer Better Thermostat versions list them in `calibration_balance` (a JSON string) and
+        `calibrator_health`.
         """
+        found: set[str] = set()
         for entity in room.climates:
             state = self.hass.states.get(entity)
             if state is None:
                 continue
             for attr in ("calibration_balance", "calibrator_health"):
-                value = state.attributes.get(attr)
-                if isinstance(value, str):
-                    try:
-                        value = json.loads(value)
-                    except ValueError:
-                        continue
-                if isinstance(value, dict) and room.real_entity in value:
-                    return True
-        return False
+                found.update(_json_dict(state.attributes.get(attr)))
+        return found
+
+    def bt_drives_setpoint(self, room: RoomConfig) -> bool:
+        """Better Thermostat sets the real thermostat's setpoint itself, so it differs from the room target.
+
+        Newer Better Thermostat versions (`control_mode` optimal / PID) use the TRV setpoint as a valve
+        actuator (e.g. 6.5 to close, 30.5 to open) and list the TRVs they control (see `bt_trvs`).
+        """
+        return room.real_entity is not None and room.real_entity in self.bt_trvs(room)
+
+    def low_batteries(self, room: RoomConfig, percent: float, voltage: float) -> dict[str, str]:
+        """Low batteries of the room's thermostats: reporting entity -> reading (e.g. "2.1 V").
+
+        Looks at the room thermostats, the real thermostat (if switched on) and the TRVs Better
+        Thermostat lists: their battery attributes, Better Thermostat's `batteries` attribute and the
+        battery / voltage entities of their devices.
+        """
+        devices = list(room.climates)
+        if room.real_enabled and room.real_entity:
+            devices.append(room.real_entity)
+        devices += sorted(self.bt_trvs(room))
+        registry = er.async_get(self.hass)
+        found: dict[str, str] = {}
+        seen: set[str] = set()
+        for entity in dict.fromkeys(devices):
+            state = self.hass.states.get(entity)
+            if state is not None and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                if reading := battery.low_from_attributes(state.attributes, percent, voltage):
+                    found.setdefault(entity, reading)
+                for source, info in _json_dict(state.attributes.get("batteries")).items():
+                    if isinstance(info, dict) and (reading := battery.low_percent(info.get("battery"), percent)):
+                        found.setdefault(info.get("battery_id") or source, reading)
+            entry = registry.async_get(entity)
+            if entry is None or entry.device_id is None or entry.device_id in seen:
+                continue
+            seen.add(entry.device_id)
+            for other in er.async_entries_for_device(registry, entry.device_id):
+                if other.entity_id == entity or other.domain not in ("sensor", "binary_sensor"):
+                    continue
+                st = self.hass.states.get(other.entity_id)
+                if st is None or st.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                    continue
+                reading = battery.low_from_entity(
+                    other.domain,
+                    st.attributes.get("device_class") or other.device_class or other.original_device_class,
+                    st.state, st.attributes.get("unit_of_measurement"), percent, voltage,
+                )
+                if reading:
+                    found.setdefault(other.entity_id, reading)
+        return found
+
+    def _unreached_cause(self, room: RoomConfig, state: Any, target: float, current: float) -> list[Hint]:
+        """Hints for the not-reached warning from the real thermostat's valve, setpoint and reading."""
+        real = None
+        if room.real_enabled and room.real_entity:
+            real_state = self.hass.states.get(room.real_entity)
+            if real_state is not None and real_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                real = real_state.attributes
+        try:
+            room_target = float(state.attributes["temperature"])
+        except (KeyError, TypeError, ValueError):
+            room_target = target
+        return unreached_cause(
+            room_target, current, real=real,
+            bt_valve_control=real is not None and self.bt_drives_setpoint(room),
+            room_action=state.attributes.get("hvac_action"),
+        )
+
+    def real_setpoint_gap(self, room: RoomConfig, state: Any) -> float | None:
+        """How far the real thermostat's setpoint is from the room thermostat's (``state``).
+
+        None when there is nothing to compare: no real thermostat, either one off or without a setpoint,
+        or Better Thermostat moves the real setpoint on purpose (valve control), so they never match.
+        """
+        if not room.real_enabled or not room.real_entity or state.state == STATE_OFF:
+            return None
+        real = self.hass.states.get(room.real_entity)
+        if real is None or real.state == STATE_OFF or self.bt_drives_setpoint(room):
+            return None
+        try:
+            return abs(float(real.attributes["temperature"]) - float(state.attributes["temperature"]))
+        except (KeyError, TypeError, ValueError):
+            return None
 
     def _check_real(self, now: datetime) -> None:
         """Log when a room's real thermostat becomes unavailable and when it is back.
@@ -110,7 +200,7 @@ class WarningsMixin:
                 self.log(f"Real thermostat {room.real_entity} is available again", room.name)
 
     async def _check_warnings(self, now: datetime) -> None:
-        """Raise and clear warnings: thermostat unavailable, room not reaching its target, real device not following."""
+        """Raise and clear warnings: thermostat unavailable, room not reaching its target, real device not following, low battery."""
         cfg = self.data.settings.feature("warnings")
         if not cfg["enabled"]:
             self.warnings, self.warnings_logged = {}, {}
@@ -118,9 +208,22 @@ class WarningsMixin:
         # templates are loaded first: from here to the swap below nothing awaits, so evaluations
         # running at the same time cannot raise (and notify) the same warning twice
         language, local, english = await self.async_message_sets()
-        found: dict[str, tuple[str, dict[str, object], Numbers]] = {}  # warning id -> message key, placeholders, numbers
+        # warning id -> message key, placeholders, numbers and optional hints (message key, numbers) joined into {cause}
+        found: dict[str, tuple] = {}
         for room in self.rooms.values():
             rt = self.runtime[room.id]
+            # low batteries; held for BATTERY_HOLD so a short dip (e.g. while the motor runs) is not reported
+            low = (
+                self.low_batteries(room, float(cfg["battery_percent"]), float(cfg["battery_voltage"]))
+                if cfg["battery"] else {}
+            )
+            if low:
+                rt.battery_since = rt.battery_since or now
+                if now - rt.battery_since >= BATTERY_HOLD:
+                    items = ", ".join(f"{entity} ({reading})" for entity, reading in low.items())
+                    found[f"{room.id}:battery"] = ("warning_battery", {"room": room.name, "items": items}, {})
+            else:
+                rt.battery_since = None
             if rt.real_unavail_since is not None:
                 minutes = int((now - rt.real_unavail_since).total_seconds() // 60)
                 if minutes >= int(cfg["unavailable_minutes"]):
@@ -153,35 +256,29 @@ class WarningsMixin:
                 rt.unreach_since = rt.unreach_since or now
                 hours = (now - rt.unreach_since).total_seconds() / 3600
                 if hours >= float(cfg["unreachable_hours"]):
+                    hints = self._unreached_cause(room, state, target, current)
                     found[f"{room.id}:unreachable"] = (
-                        "warning_unreachable", {"room": room.name},
-                        {"current": (current, "g"), "target": (target, "g"), "hours": (hours, ".1f")},
+                        "warning_unreachable_cause" if hints else "warning_unreachable", {"room": room.name},
+                        {"current": (current, "g"), "target": (target, "g"), "hours": (hours, ".1f")}, hints,
                     )
             else:
                 rt.unreach_since = None
-            # the real device does not follow Better Thermostat; skipped when Better Thermostat
-            # moves the real setpoint on purpose (valve control), as the setpoints then never match
-            if room.real_enabled and room.real_entity and not self.bt_drives_setpoint(room):
-                real = self.hass.states.get(room.real_entity)
-                try:
-                    gap = abs(float(real.attributes["temperature"]) - float(state.attributes["temperature"])) if real is not None else None
-                except (KeyError, TypeError, ValueError):
-                    gap = None
-                real_off = real is not None and real.state == STATE_OFF
-                if gap is not None and gap >= float(cfg["mismatch"]) and state.state != STATE_OFF and not window and not real_off:
-                    rt.mismatch_since = rt.mismatch_since or now
-                    if (now - rt.mismatch_since) >= timedelta(minutes=30):
-                        found[f"{room.id}:mismatch"] = ("warning_mismatch", {"room": room.name}, {"gap": (gap, "g")})
-                else:
-                    rt.mismatch_since = None
+            # the real device does not follow Better Thermostat
+            gap = self.real_setpoint_gap(room, state)
+            if gap is not None and gap >= float(cfg["mismatch"]) and not window:
+                rt.mismatch_since = rt.mismatch_since or now
+                if (now - rt.mismatch_since) >= timedelta(minutes=30):
+                    found[f"{room.id}:mismatch"] = ("warning_mismatch", {"room": room.name}, {"gap": (gap, "g")})
             else:
                 rt.mismatch_since = None
         # warnings and notifications in Home Assistant's language, the log in English like all its events
         active: dict[str, str] = {}
         logged: dict[str, str] = {}
-        for key, (message, placeholders, numbers) in found.items():
-            active[key] = render(local, message, placeholders, numbers, language)
-            logged[key] = render(english, message, placeholders, numbers, "en")
+        for key, (message, placeholders, numbers, *rest) in found.items():
+            hints = rest[0] if rest else []
+            for out, templates, lang in ((active, local, language), (logged, english, "en")):
+                cause = "; ".join(render(templates, hint, {}, values, lang) for hint, values in hints)
+                out[key] = render(templates, message, {**placeholders, "cause": cause}, numbers, lang)
         # swap before awaiting the notifications: an evaluation running meanwhile must see the new
         # set, or it raises (and notifies) the same warning a second time
         previous, self.warnings = self.warnings, active

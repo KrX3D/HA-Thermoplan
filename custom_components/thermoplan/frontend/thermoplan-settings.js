@@ -26,6 +26,8 @@ addStrings(
     wa_unreach: "Target not reached after (h)", wa_unreach_help: "A room that stays more than 1 °C below its target for this long.",
     wa_unavail: "Thermostat unavailable for (min)", wa_unavail_help: "Applies to the room thermostat and to the real thermostat, if set in the room.", wa_mismatch: "Real thermostat differs by (°C)", wa_mismatch_help: "The device behind Better Thermostat is set differently for 30 minutes. Needs the real thermostat in the room settings. Skipped while Better Thermostat moves the setpoint itself to control the valve.",
     wa_notify: "Also send a notification", wa_notify_help: "Uses the notification settings below.",
+    wa_battery: "Low battery", wa_battery_help: "Checks the room thermostats, the real thermostat and the radiator thermostats Better Thermostat controls: battery attributes and the battery or voltage entities of their devices. Reported after 30 minutes.",
+    wa_battery_percent: "Low below (%)", wa_battery_voltage: "Low below (V)", wa_battery_voltage_help: "For devices that only report a voltage, e.g. Homematic IP with 2 x AA (3 V new).",
     bo: "Boost button", bo_help: "The Boost button next to each room on the Overview raises that room by this much for this long. Switch off to hide the buttons.",
     bo_offset: "Raise by (°C)", bo_minutes: "For (min)", bo_fallback: "If the schedule says off, base on (°C)", bo_fallback_help: "Used when a room is switched off by its schedule at the moment you boost it.",
     pd: "Delay when leaving", pd_help: "Wait before switching profile when the person leaves (not when arriving home). If the state changes back within the delay, nothing happens. Avoids switching on short GPS drop-outs.",
@@ -78,6 +80,8 @@ addStrings(
     wa_unreach: "Ziel nicht erreicht nach (Std.)", wa_unreach_help: "Ein Raum, der so lange mehr als 1 °C unter seinem Ziel bleibt.",
     wa_unavail: "Thermostat nicht verfügbar seit (Min.)", wa_unavail_help: "Gilt für das Raumthermostat und für das echte Thermostat, falls im Raum eingestellt.", wa_mismatch: "Echtes Thermostat weicht ab um (°C)", wa_mismatch_help: "Das Gerät hinter Better Thermostat ist 30 Minuten lang anders eingestellt. Braucht das echte Thermostat in den Raumeinstellungen. Entfällt, solange Better Thermostat den Sollwert selbst zur Ventilsteuerung verstellt.",
     wa_notify: "Zusätzlich benachrichtigen", wa_notify_help: "Verwendet die Benachrichtigungseinstellungen weiter unten.",
+    wa_battery: "Batterie schwach", wa_battery_help: "Prüft die Raumthermostate, das echte Thermostat und die Heizkörperthermostate, die Better Thermostat steuert: Batterie-Attribute und die Batterie- oder Spannungs-Entitäten ihrer Geräte. Gemeldet nach 30 Minuten.",
+    wa_battery_percent: "Schwach unter (%)", wa_battery_voltage: "Schwach unter (V)", wa_battery_voltage_help: "Für Geräte, die nur eine Spannung melden, z. B. Homematic IP mit 2 x AA (neu 3 V).",
     bo: "Boost-Knopf", bo_help: "Der Boost-Knopf neben jedem Raum in der Übersicht hebt den Raum um diesen Wert für diese Dauer an. Ausschalten blendet die Knöpfe aus.",
     bo_offset: "Anheben um (°C)", bo_minutes: "Für (Min.)", bo_fallback: "Wenn der Zeitplan aus sagt, ausgehen von (°C)", bo_fallback_help: "Wird verwendet, wenn ein Raum durch den Zeitplan gerade aus ist, während du boostest.",
     pd: "Verzögerung beim Verlassen", pd_help: "Vor dem Profilwechsel warten, wenn die Person weggeht (nicht beim Heimkommen). Wechselt der Zustand innerhalb der Zeit zurück, passiert nichts. Verhindert Wechsel durch kurze GPS-Aussetzer.",
@@ -301,7 +305,7 @@ const FEATURE_DEFAULTS = {
   calendar_away: { enabled: false, entity: null, match: "Urlaub" }, forecast: { enabled: false, entity: null, max_temp: 18 },
   boost: { enabled: true, offset: 2, minutes: 60, fallback: 20 },
   log: { days: 7 },
-  warnings: { enabled: true, notify: false, unreachable_hours: 3, unavailable_minutes: 30, mismatch: 2 },
+  warnings: { enabled: true, notify: false, unreachable_hours: 3, unavailable_minutes: 30, mismatch: 2, battery: false, battery_percent: 20, battery_voltage: 2.4 },
 };
 
 export function renderSettings({ state, T, call, getHass, render }) {
@@ -405,6 +409,9 @@ export function renderSettings({ state, T, call, getHass, render }) {
     fieldRow(T("wa_unreach"), T("wa_unreach_help"), h("input", { type: "number", min: 1, step: 1, value: wa.unreachable_hours, onchange: (ev) => { wa.unreachable_hours = Number(ev.target.value) || 3; } })),
     fieldRow(T("wa_unavail"), T("wa_unavail_help"), h("input", { type: "number", min: 1, step: 5, value: wa.unavailable_minutes, onchange: (ev) => { wa.unavailable_minutes = Number(ev.target.value) || 30; } })),
     fieldRow(T("wa_mismatch"), T("wa_mismatch_help"), h("input", { type: "number", min: 0.5, step: 0.5, value: wa.mismatch, onchange: (ev) => { wa.mismatch = Number(ev.target.value) || 2; } })),
+    fieldRow(T("wa_battery"), T("wa_battery_help"), toggle(!!wa.battery, (v) => { wa.battery = v; render(); })),
+    wa.battery ? fieldRow(T("wa_battery_percent"), null, h("input", { type: "number", min: 1, max: 100, step: 5, value: wa.battery_percent, onchange: (ev) => { wa.battery_percent = Number(ev.target.value) || 20; } })) : null,
+    wa.battery ? fieldRow(T("wa_battery_voltage"), T("wa_battery_voltage_help"), h("input", { type: "number", min: 0.5, max: 4.5, step: 0.1, value: wa.battery_voltage, onchange: (ev) => { wa.battery_voltage = Number(ev.target.value) || 2.4; } })) : null,
     fieldRow(T("wa_notify"), T("wa_notify_help"), toggle(!!wa.notify, (v) => { wa.notify = v; })));
 
   const lg = F("log");

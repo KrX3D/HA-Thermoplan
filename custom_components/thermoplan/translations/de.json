@@ -206,6 +206,15 @@
     "warning_real_unavailable": { "message": "{room}: Das echte Thermostat {entity} ist seit {minutes} min nicht erreichbar" },
     "warning_unreachable": { "message": "{room}: {current} °C, die Solltemperatur von {target} °C wird seit {hours} h nicht erreicht" },
     "warning_mismatch": { "message": "{room}: Das echte Thermostat weicht um {gap} °C vom Raumthermostat ab" },
+    "warning_unreachable_cause": { "message": "{room}: {current} °C, die Solltemperatur von {target} °C wird seit {hours} h nicht erreicht. Wahrscheinliche Ursache: {cause}" },
+    "warning_battery": { "message": "{room}: Batterie schwach: {items}" },
+    "cause_valve_full": { "message": "Ventil ganz offen ({valve} %), Heizkörper oder Vorlauftemperatur sind womöglich zu schwach" },
+    "cause_valve": { "message": "Ventil nur {valve} % offen" },
+    "cause_setpoint_same": { "message": "Sollwert des Heizkörperthermostats entspricht der Solltemperatur ({setpoint} °C), Better Thermostat scheint ihn nicht zu kalibrieren" },
+    "cause_setpoint_low": { "message": "Sollwert des Heizkörperthermostats von {setpoint} °C liegt unter der Solltemperatur" },
+    "cause_device_warm": { "message": "Heizkörperthermostat misst {reading} °C und hält seinen Sollwert für erreicht" },
+    "cause_idle": { "message": "Thermostat meldet „idle“, heizt nicht" },
+    "cause_off": { "message": "Thermostat meldet „aus“, heizt nicht" },
     "window_open_too_long": { "message": "Fenster seit {minutes} min offen ({sensors})" }
   }
 }

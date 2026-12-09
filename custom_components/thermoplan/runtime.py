@@ -20,6 +20,9 @@ SEND_TOLERANCE = 0.3
 # Thermostat updates this soon after our own command are not manual changes.
 COMMAND_GRACE = timedelta(seconds=45)
 STARTUP_GRACE = timedelta(minutes=5)  # unavailable thermostats are expected this long after a start
+# Learning ignores the data this long after a start or after a thermostat was unavailable: Better
+# Thermostat parks the valves (5.5 °C) while it starts, so the room does not heat as it normally would.
+LEARN_SETTLE = timedelta(minutes=15)
 MISSING_PREFIX = "missing_"  # repair issue ids for configured entities that no longer exist
 LOG_MAX_EVENTS = 30000  # a hard limit besides the age (30 days at most)
 EVAL_INTERVAL = timedelta(minutes=1)
@@ -83,8 +86,11 @@ class RoomRuntime:
     occ_settled: bool | None = None
     unreach_since: datetime | None = None
     mismatch_since: datetime | None = None
+    battery_since: datetime | None = None  # a low battery is reported since
     real_unavail_since: datetime | None = None  # the optional real thermostat is unavailable since
     tracker: learn.SegmentTracker = field(default_factory=learn.SegmentTracker)
+    learn_settle_until: datetime | None = None  # a thermostat came back; learning waits until then
+    learn_paused: str | None = None  # why learning ignores the data right now (logged on change)
 
 
 
