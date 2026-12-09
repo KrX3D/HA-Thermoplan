@@ -951,6 +951,27 @@ async def test_real_thermostat_unavailable_is_logged_and_warned(hass, hass_stora
     assert any("climate.real is available again" in e["message"] for e in controller.events)
 
 
+async def test_not_reached_warning_names_the_likely_cause(hass, hass_storage):
+    from datetime import timedelta
+
+    from custom_components.thermoplan.controller import local_now
+
+    # uncalibrated Better Thermostat: the TRV gets the target, measures the radiator's heat and barely opens
+    hass.states.async_set(ROOM, "heat", {"temperature": 21, "current_temperature": 18.5, "hvac_action": "idle"})
+    hass.states.async_set("climate.real", "auto", {"temperature": 21, "current_temperature": 21.5, "level": 0.35})
+    async_mock_service(hass, "climate", "set_temperature")
+    entry = await _setup(hass, hass_storage, {"real_enabled": True, "real_entity": "climate.real"})
+    controller = entry.runtime_data
+    room_id = next(iter(controller.rooms))
+    controller.data.room_plans[room_id] = {"Home": "s"}
+    await controller.async_evaluate()
+    controller.runtime[room_id].unreach_since = local_now() - timedelta(hours=4)
+    await controller.async_evaluate()
+    text = controller.warnings[f"{room_id}:unreachable"]
+    assert "Likely cause: valve only 35 % open; radiator thermostat setpoint equals the target (21 °C)" in text
+    assert "measures 21.5 °C" in text
+
+
 async def test_set_season_from_card(hass: HomeAssistant, hass_storage, hass_ws_client) -> None:
     """thermoplan/set_season changes only the season, without a reload, and the sensor shows start/end."""
     from homeassistant.helpers import entity_registry as er
