@@ -215,6 +215,12 @@
     "cause_device_warm": { "message": "radiator thermostat measures {reading} °C and considers its setpoint reached" },
     "cause_idle": { "message": "the thermostat reports idle, not heating" },
     "cause_off": { "message": "the thermostat reports off, not heating" },
-    "window_open_too_long": { "message": "Window open for {minutes} min ({sensors})" }
+    "window_open_too_long": { "message": "Window open for {minutes} min ({sensors})" },
+    "temperature_out_of_range": {
+      "message": "{value} °C is outside the range {min}-{max} °C that the thermostats of {room} accept."
+    },
+    "offset_out_of_range": {
+      "message": "An offset of {value} °C is too large; use at most ±{max} °C."
+    }
   }
 }

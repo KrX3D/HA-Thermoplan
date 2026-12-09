@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_interval,
@@ -39,6 +40,7 @@ from .model import (
     store_to_dict,
 )
 from .backup import RestorePlan, build_export
+from .const import DOMAIN, HOLD_MAX_OFFSET, HOLD_MAX_TEMP, HOLD_MIN_TEMP
 from .schedy_import import ImportResult
 from .store import LogStore, ThermoplanStore
 from .checks import WarningsMixin
@@ -292,6 +294,41 @@ class Controller(
     async def _save_holds(self) -> None:
         self.data.state.holds = [h.to_dict() for h in self.holds]
         await self._store.async_save(self.data)
+
+    def target_range(self, room: RoomConfig) -> tuple[float, float]:
+        """Targets the room's thermostats accept: the safe hold range narrowed by their min_temp/max_temp."""
+        low, high = HOLD_MIN_TEMP, HOLD_MAX_TEMP
+        for entity in room.climates:
+            state = self.hass.states.get(entity)
+            if state is None:
+                continue
+            try:
+                low = max(low, float(state.attributes["min_temp"]))
+            except (KeyError, TypeError, ValueError):
+                pass
+            try:
+                high = min(high, float(state.attributes["max_temp"]))
+            except (KeyError, TypeError, ValueError):
+                pass
+        return (low, high) if low <= high else (HOLD_MIN_TEMP, HOLD_MAX_TEMP)
+
+    def check_hold(self, room_ids: list[str] | None, mode: str, value: float) -> None:
+        """Raise ServiceValidationError when a hold value is outside the safe or the thermostats' range."""
+        if mode == "offset":
+            if abs(value) > HOLD_MAX_OFFSET:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="offset_out_of_range",
+                    translation_placeholders={"value": f"{value:g}", "max": f"{HOLD_MAX_OFFSET:g}"},
+                )
+            return
+        for room_id in room_ids if room_ids is not None else list(self.rooms):
+            room = self.rooms[room_id]
+            low, high = self.target_range(room)
+            if not low <= value <= high:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="temperature_out_of_range",
+                    translation_placeholders={"value": f"{value:g}", "room": room.name, "min": f"{low:g}", "max": f"{high:g}"},
+                )
 
     async def async_hold(self, room_ids: list[str] | None, mode: str, value: float, minutes: int) -> None:
         """Hold rooms at a fixed temperature, or raise them by an offset, for a while."""
@@ -800,6 +837,11 @@ class Controller(
                 boost = self.data.settings.feature("boost")
                 basis = resolved.target if resolved.target is not None else float(boost["fallback"])
                 hold_target = round(basis + hold.value, 1)
+            low, high = self.target_range(room)
+            if not low <= hold_target <= high:
+                clamped = min(max(hold_target, low), high)
+                rt.adjustments = ", ".join(filter(None, [rt.adjustments, f"hold {hold_target:g} °C limited to {clamped:g} °C"]))
+                hold_target = clamped
         decision = decide(
             window_open=window_active,
             window_target=room.window_target if room.window_mode == "lower" else None,

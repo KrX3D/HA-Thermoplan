@@ -51,7 +51,7 @@ export function renderHold({ state, T, getHass, load, render }) {
     fieldRow(T("hold_mode"), null, h("div", { class: "chips" },
       chip(T("hold_fixed"), form.mode === "fixed", () => { form.mode = "fixed"; form.value = 22; render(); }),
       chip(T("hold_offset"), form.mode === "offset", () => { form.mode = "offset"; form.value = 2; render(); }))),
-    fieldRow(T("hold_value"), null, h("input", { type: "number", step: 0.5, value: form.value, onchange: (ev) => { form.value = Number(ev.target.value); } })),
+    fieldRow(T("hold_value"), null, h("input", { type: "number", step: 0.5, min: form.mode === "fixed" ? 4.5 : -10, max: form.mode === "fixed" ? 30 : 10, value: form.value, onchange: (ev) => { form.value = Number(ev.target.value); } })),
     fieldRow(T("hold_duration"), null, h("div", { class: "chips" },
       ...DURATIONS.map((m) => chip(T("d" + m), form.minutes === m, () => { form.minutes = m; render(); })),
       chip(T("d_midnight"), form.minutes === minutesToMidnight(), () => { form.minutes = minutesToMidnight(); render(); }),

@@ -215,6 +215,12 @@
     "cause_device_warm": { "message": "Heizkörperthermostat misst {reading} °C und hält seinen Sollwert für erreicht" },
     "cause_idle": { "message": "Thermostat meldet „idle“, heizt nicht" },
     "cause_off": { "message": "Thermostat meldet „aus“, heizt nicht" },
-    "window_open_too_long": { "message": "Fenster seit {minutes} min offen ({sensors})" }
+    "window_open_too_long": { "message": "Fenster seit {minutes} min offen ({sensors})" },
+    "temperature_out_of_range": {
+      "message": "{value} °C liegt außerhalb des Bereichs {min}-{max} °C, den die Thermostate von {room} annehmen."
+    },
+    "offset_out_of_range": {
+      "message": "Ein Offset von {value} °C ist zu groß; höchstens ±{max} °C."
+    }
   }
 }
