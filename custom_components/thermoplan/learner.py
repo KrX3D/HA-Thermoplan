@@ -40,7 +40,7 @@ class LearningMixin:
         """Why the room's data must not be learned right now; None when it can be.
 
         Heat-ups while a window is open, a thermostat is unavailable or still starting, or the real
-        thermostat does not follow would teach far too long heat-up times.
+        thermostat does not follow (its setpoint or Better Thermostat's valve demand) would teach far too long heat-up times.
         """
         if rt.window_since is not None or self.device_window_open(room):
             return "window open"
@@ -59,6 +59,8 @@ class LearningMixin:
         gap = self.real_setpoint_gap(room, states[0])
         if gap is not None and gap >= float(self.data.settings.feature("warnings")["mismatch"]):
             return f"the real thermostat does not follow (setpoint differs by {gap:g} °C)"
+        if self.bt_ignored(rt, now):
+            return f"the real thermostat does not follow Better Thermostat ({rt.bt_no_effect[0]:.0f} % asked for)"
         return None
 
     async def _learn_sample(self, room: RoomConfig, rt: RoomRuntime, now: datetime) -> None:

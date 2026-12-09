@@ -208,6 +208,8 @@
     "warning_mismatch": { "message": "{room}: Das echte Thermostat weicht um {gap} °C vom Raumthermostat ab" },
     "warning_unreachable_cause": { "message": "{room}: {current} °C, die Solltemperatur von {target} °C wird seit {hours} h nicht erreicht. Wahrscheinliche Ursache: {cause}" },
     "warning_battery": { "message": "{room}: Batterie schwach: {items}" },
+    "warning_bt_no_effect": { "message": "{room}: Better Thermostat fordert {demand} % Heizleistung an, aber das Heizkörperthermostat {entity} folgt seit {minutes} Min. nicht ({cause}). Es kann vermutlich keine Ventilstellung von Home Assistant annehmen: in Better Thermostat unter Konfigurieren den Kalibrierungstyp „Zieltemperaturbasiert“ und einen anderen Kalibrierungsmodus als „PID-Regler“ wählen (z. B. „KI zeitbasiert (Standard)“ oder „Aggressiv“). Danach das Lernen für diesen Raum zurücksetzen." },
+    "warning_bt_no_effect_device": { "message": "{room}: Better Thermostat fordert {demand} % Heizleistung an, aber das Heizkörperthermostat {entity} folgt seit {minutes} Min. nicht ({cause}). Better Thermostat meldet es als nicht in Ordnung oder seine Batterie ist schwach, die Befehle kommen also vielleicht nicht an: Batterien und Funkverbindung prüfen." },
     "cause_valve_full": { "message": "Ventil ganz offen ({valve} %), Heizkörper oder Vorlauftemperatur sind womöglich zu schwach" },
     "cause_valve": { "message": "Ventil nur {valve} % offen" },
     "cause_setpoint_same": { "message": "Sollwert des Heizkörperthermostats entspricht der Solltemperatur ({setpoint} °C), Better Thermostat scheint ihn nicht zu kalibrieren" },
@@ -215,6 +217,8 @@
     "cause_device_warm": { "message": "Heizkörperthermostat misst {reading} °C und hält seinen Sollwert für erreicht" },
     "cause_idle": { "message": "Thermostat meldet „idle“, heizt nicht" },
     "cause_off": { "message": "Thermostat meldet „aus“, heizt nicht" },
+    "cause_trv_setpoint": { "message": "Sollwert {setpoint} °C bei gemessenen {reading} °C" },
+    "cause_trv_silent": { "message": "es meldet weder eine Ventilöffnung noch einen Sollwert" },
     "window_open_too_long": { "message": "Fenster seit {minutes} min offen ({sensors})" },
     "temperature_out_of_range": {
       "message": "{value} °C liegt außerhalb des Bereichs {min}-{max} °C, den die Thermostate von {room} annehmen."

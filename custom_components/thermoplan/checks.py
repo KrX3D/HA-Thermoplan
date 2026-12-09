@@ -15,11 +15,13 @@ from homeassistant.helpers.translation import async_get_translations
 
 from .const import DOMAIN
 from .engine import battery
-from .engine.cause import Hint, unreached_cause
+from .engine.cause import Hint, bt_not_followed, unreached_cause, valve_opening
 from .model import RoomConfig, entity_references
 from .runtime import MISSING_PREFIX, STARTUP_GRACE
 
 BATTERY_HOLD = timedelta(minutes=30)
+BT_NO_EFFECT_WARN = timedelta(minutes=60)  # Better Thermostat not followed this long: warning
+BT_NO_EFFECT_LEARN = timedelta(minutes=10)  # and this long: heat-ups are not learned
 
 
 def _json_dict(value: object) -> dict:
@@ -175,6 +177,53 @@ class WarningsMixin:
         except (KeyError, TypeError, ValueError):
             return None
 
+    def _check_bt_effect(self, now: datetime) -> None:
+        """Track per room since when Better Thermostat asks for heat the real thermostat does not give.
+
+        Needs the real thermostat (room feature). Skipped while starting, with a window open and while the
+        room thermostat or the real one is off or unavailable.
+        """
+        starting = self._started_at is None or now - self._started_at < STARTUP_GRACE
+        for room in self.rooms.values():
+            rt = self.runtime[room.id]
+            found = None if starting else self._bt_not_followed(room, rt)
+            if found is None:
+                rt.bt_no_effect_since, rt.bt_no_effect = None, None
+            else:
+                rt.bt_no_effect_since, rt.bt_no_effect = rt.bt_no_effect_since or now, found
+
+    def _bt_not_followed(self, room: RoomConfig, rt: Any) -> tuple[float, dict] | None:
+        """(valve % asked for, real thermostat attributes) when Better Thermostat's demand does not reach it."""
+        if not (room.real_enabled and room.real_entity):
+            return None
+        real = self.hass.states.get(room.real_entity)
+        if real is None or real.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, STATE_OFF):
+            return None
+        if rt.window_since is not None or self.device_window_open(room):
+            return None
+        current = self.room_temperature(room)
+        for entity in room.climates:
+            state = self.hass.states.get(entity)
+            if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, STATE_OFF):
+                continue
+            demand = bt_not_followed(state.attributes, room.real_entity, real.attributes, current)
+            if demand is not None:
+                return demand, dict(real.attributes)
+        return None
+
+    def bt_ignored(self, rt: Any, now: datetime) -> bool:
+        """Better Thermostat's heat has not reached the real thermostat for a while: do not learn from it."""
+        return rt.bt_no_effect_since is not None and now - rt.bt_no_effect_since >= BT_NO_EFFECT_LEARN
+
+    def _bt_device_problem(self, room: RoomConfig, real: dict, cfg: dict) -> bool:
+        """Better Thermostat reports the real thermostat as not healthy, or its battery is low."""
+        for entity in room.climates:
+            state = self.hass.states.get(entity)
+            health = _json_dict(state.attributes.get("calibrator_health")) if state is not None else {}
+            if room.real_entity in health and str(health[room.real_entity]).lower() != "healthy":
+                return True
+        return battery.low_from_attributes(real, float(cfg["battery_percent"]), float(cfg["battery_voltage"])) is not None
+
     def _check_real(self, now: datetime) -> None:
         """Log when a room's real thermostat becomes unavailable and when it is back.
 
@@ -271,6 +320,25 @@ class WarningsMixin:
                     found[f"{room.id}:mismatch"] = ("warning_mismatch", {"room": room.name}, {"gap": (gap, "g")})
             else:
                 rt.mismatch_since = None
+            # Better Thermostat asks for heat, but the real thermostat does not follow
+            if rt.bt_no_effect is not None and now - rt.bt_no_effect_since >= BT_NO_EFFECT_WARN:
+                demand, real = rt.bt_no_effect
+                hints: list[Hint] = []
+                valve = valve_opening(real)
+                if valve is not None:
+                    hints.append(("cause_valve", {"valve": (valve * 100, ".0f")}))
+                try:
+                    hints.append(("cause_trv_setpoint", {
+                        "setpoint": (float(real["temperature"]), "g"), "reading": (float(real["current_temperature"]), "g"),
+                    }))
+                except (KeyError, TypeError, ValueError):
+                    pass
+                minutes = int((now - rt.bt_no_effect_since).total_seconds() // 60)
+                message = "warning_bt_no_effect_device" if self._bt_device_problem(room, real, cfg) else "warning_bt_no_effect"
+                found[f"{room.id}:bt_no_effect"] = (
+                    message, {"room": room.name, "entity": room.real_entity, "minutes": minutes},
+                    {"demand": (demand, ".0f")}, hints or [("cause_trv_silent", {})],
+                )
         # warnings and notifications in Home Assistant's language, the log in English like all its events
         active: dict[str, str] = {}
         logged: dict[str, str] = {}

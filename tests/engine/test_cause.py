@@ -40,3 +40,47 @@ def test_room_thermostat_idle_without_real_device():
     assert unreached_cause(21, 18, room_action="idle") == [("cause_idle", {})]
     assert unreached_cause(21, 18, room_action="heating") == []
     assert unreached_cause(21, 18) == []
+
+
+from custom_components.thermoplan.engine.cause import bt_demand, bt_not_followed, trv_follows
+
+TRV = "climate.000a1f298c22ae"
+
+
+def test_bt_demand_from_calibration_balance():
+    # live shape (Better Thermostat 2.x): JSON string
+    assert bt_demand({"calibration_balance": '{"climate.000a1f298c22ae": {"valve%": 100}}'}, TRV, 20) == 100
+    assert bt_demand({"calibration_balance": {TRV: {"valve%": "35"}}}, TRV, 20) == 35
+    assert bt_demand({"calibration_balance": {"climate.other": {"valve%": 100}}}, TRV, 20) is None
+    # listed without a valve % (e.g. the recorder keeps only calibrator_health): unknown, even while heating
+    listed = {"calibrator_health": {TRV: "healthy"}, "hvac_action": "heating", "temperature": 22}
+    assert bt_demand(listed, TRV, 20) is None
+
+
+def test_bt_demand_fallback_and_broken_data():
+    heating = {"hvac_action": "heating", "temperature": 22, "calibration_balance": "{broken"}
+    assert bt_demand(heating, TRV, 20.5) == 100
+    assert bt_demand(heating, TRV, 21.5) is None  # target less than 1 °C above the room
+    assert bt_demand({"hvac_action": "idle", "temperature": 22}, TRV, 18) is None
+    assert bt_demand({}, TRV, None) is None
+
+
+def test_case_from_2026_12_03_is_not_followed():
+    # PID asked for 100 %, the TRV only got the room target, measured the radiator's heat, valve half open
+    bt = {"calibration_balance": {TRV: {"valve%": 100}}}
+    real = {"temperature": 22, "current_temperature": 23.5, "level": 0.4, "hvac_action": "heating"}
+    assert bt_not_followed(bt, TRV, real, 20.5) == 100
+
+
+def test_working_modes_follow():
+    assert trv_follows({"temperature": 30.5, "current_temperature": 20, "level": 0.1})  # optimal: setpoint as valve
+    assert trv_follows({"temperature": 22, "current_temperature": 23, "level": 0.9})  # valve open
+    assert trv_follows({"temperature": 25, "current_temperature": 21})  # target based calibration
+    assert trv_follows({"hvac_action": "heating"})  # no valve reported
+    assert not trv_follows({"hvac_action": "heating", "level": 0.2})  # the valve says otherwise
+    assert not trv_follows({})
+
+
+def test_low_demand_is_no_problem():
+    bt = {"calibration_balance": {TRV: {"valve%": 60}}}
+    assert bt_not_followed(bt, TRV, {"temperature": 10, "current_temperature": 21, "level": 0}, 20) is None

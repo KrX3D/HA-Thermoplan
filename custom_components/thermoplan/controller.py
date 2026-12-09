@@ -700,6 +700,7 @@ class Controller(
         for room in self.rooms.values():
             await self._evaluate_room(room, now, away_now)
         self._check_real(now)
+        self._check_bt_effect(now)
         await self._check_warnings(now)
         self._check_missing(now)
         await self._record_stats(now)
