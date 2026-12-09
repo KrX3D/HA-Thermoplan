@@ -719,6 +719,55 @@ async def test_no_mismatch_warning_when_better_thermostat_drives_the_valve(hass,
     assert any(k.endswith(":mismatch") for k in controller.warnings)
 
 
+async def test_low_battery_warning(hass, hass_storage):
+    from datetime import timedelta
+
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.thermoplan.controller import local_now
+
+    # Better Thermostat drives a Homematic IP TRV (voltage attribute) and lists a sensor battery
+    bt = {"temperature": 19, "current_temperature": 20, "calibrator_health": {"climate.trv": "healthy"},
+          "batteries": '{"sensor.temp": {"battery": "83", "battery_id": "sensor.temp_battery"}}'}
+    hass.states.async_set(ROOM, "heat", bt)
+    hass.states.async_set("climate.trv", "heat", {"temperature": 11.5, "battery": "High", "voltage": 2.1})
+    async_mock_service(hass, "climate", "set_temperature")
+    entry = await _setup(hass, hass_storage)
+    controller = entry.runtime_data
+    room_id = next(iter(controller.rooms))
+    now = local_now()
+
+    # off by default
+    await controller._check_warnings(now)
+    assert f"{room_id}:battery" not in controller.warnings
+
+    controller.data.settings.features["warnings"] = {"enabled": True, "battery": True}
+    await controller._check_warnings(now)
+    assert f"{room_id}:battery" not in controller.warnings  # held for 30 minutes first
+    await controller._check_warnings(now + timedelta(minutes=31))
+    assert "climate.trv (2.1 V)" in controller.warnings[f"{room_id}:battery"]
+
+    # a battery entity on the thermostat's device is found too
+    dev = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, identifiers={("test", "trv")})
+    reg = er.async_get(hass)
+    reg.async_get_or_create("climate", "test", "trv", device_id=dev.id, suggested_object_id="trv_dev")
+    reg.async_get_or_create("sensor", "test", "trv_bat", device_id=dev.id, suggested_object_id="trv_battery")
+    bt["calibrator_health"] = {"climate.trv_dev": "healthy"}
+    hass.states.async_set(ROOM, "heat", bt)
+    hass.states.async_set("climate.trv_dev", "heat", {"temperature": 11.5, "voltage": 2.9})
+    hass.states.async_set("sensor.trv_battery", "9", {"device_class": "battery", "unit_of_measurement": "%"})
+    await controller._check_warnings(now + timedelta(minutes=32))
+    text = controller.warnings[f"{room_id}:battery"]
+    assert text == "Test room: low battery: sensor.trv_battery (9 %)"
+
+    # resolved when the battery is fine again
+    hass.states.async_set("sensor.trv_battery", "100", {"device_class": "battery", "unit_of_measurement": "%"})
+    await controller._check_warnings(now + timedelta(minutes=33))
+    assert f"{room_id}:battery" not in controller.warnings
+    assert controller.runtime[room_id].battery_since is None
+
+
 async def test_log_survives_a_reload_and_can_be_filtered(hass, hass_storage):
     from datetime import timedelta
 
