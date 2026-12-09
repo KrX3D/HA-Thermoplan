@@ -2,23 +2,18 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from homeassistant.config_entries import ConfigSubentry
-from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import (
-    async_call_later,
     async_track_state_change_event,
     async_track_time_interval,
 )
@@ -28,107 +23,41 @@ from homeassistant.util import dt as dt_util
 from .engine import away
 from .engine.adjust import adjust
 from .engine import learning as learn
-from .engine.daytype import calendar_matches, workday_sensor_says_holiday
 from .engine.occupancy import occupied
 from .engine.cutoff import OutdoorCutoff
-from .engine.decision import Decision, Reason, decide
-from .engine.override import DEFAULT_TOLERANCE, Override, is_manual_change
-from .engine.schedule import Resolved, Schedule, next_change, resolve
+from .engine.decision import Reason, decide
+from .engine.schedule import Resolved, Schedule, resolve
 from .engine.season import in_season
 from .model import (
     CUTOFF_GLOBAL,
     CUTOFF_NONE,
-    OFF_HVAC,
     CutoffSettings,
     RoomConfig,
     Settings,
     StoreData,
-    entity_references,
     settings_to_dict,
     store_to_dict,
 )
 from .backup import RestorePlan, build_export
-from .const import DOMAIN
 from .schedy_import import ImportResult
 from .store import LogStore, ThermoplanStore
+from .checks import WarningsMixin
+from .features import GlobalFeaturesMixin
+from .heating import HeatingStatsMixin
+from .learner import LearningMixin
+from .presence import PresenceMixin
+from .runtime import (  # Hold and local_now are imported from here by other modules and the tests
+    EVAL_INTERVAL,
+    LOG_MAX_EVENTS,
+    Hold,
+    RoomRuntime,
+    local_now,
+)
+from .runtime import LOGGER as _LOGGER
+from .thermostats import ThermostatMixin
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
-
-_LOGGER = logging.getLogger(__name__)
-
-SEND_TOLERANCE = 0.3
-# Thermostat updates this soon after our own command are not manual changes.
-COMMAND_GRACE = timedelta(seconds=45)
-STARTUP_GRACE = timedelta(minutes=5)  # unavailable thermostats are expected this long after a start
-MISSING_PREFIX = "missing_"  # repair issue ids for configured entities that no longer exist
-LOG_MAX_EVENTS = 30000  # a hard limit besides the age (30 days at most)
-EVAL_INTERVAL = timedelta(minutes=1)
-
-
-@dataclass
-class Hold:
-    """A temporary fixed target (or offset) for some rooms; ``rooms`` None means every room."""
-
-    rooms: list[str] | None
-    mode: str  # "fixed" or "offset"
-    value: float
-    started: datetime
-    until: datetime
-
-    def covers(self, room_id: str) -> bool:
-        return self.rooms is None or room_id in self.rooms
-
-    def to_dict(self) -> dict:
-        return {"rooms": self.rooms, "mode": self.mode, "value": self.value,
-                "started": self.started.isoformat(), "until": self.until.isoformat()}
-
-    @classmethod
-    def from_dict(cls, raw: dict) -> Hold:
-        return cls(raw.get("rooms"), raw["mode"], float(raw["value"]),
-                   datetime.fromisoformat(raw["started"]), datetime.fromisoformat(raw["until"]))
-
-
-@dataclass
-class RoomRuntime:
-    """Mutable per-room state that is not persisted."""
-
-    cutoff: OutdoorCutoff
-    last_sent: float | None = None
-    sent_off: bool = False
-    override: Override | None = None
-    last_command: datetime | None = None
-    decision: Decision | None = None
-    target: float | None = None
-    logged: tuple | None = None  # last (reason, target) written to the log
-    prev_target: float | None = None  # target before the last logged change
-    take_control: bool = False  # switch the thermostat on even if someone else turned it off
-    current_event: dict | None = None  # decision event of this evaluation; commands attach to it
-    off_noted: set = field(default_factory=set)
-    cutoff_logged: bool | None = None
-    base_target: float | None = None  # scheduled target before adjustments
-    adjustments: str = ""
-    window_since: datetime | None = None
-    window_notified: bool = False
-    learning: str | None = None  # "preheat" or "coast" while the learned model changes the target
-    learn_note: str = ""
-    learn_state: dict | None = None
-    unavail_since: datetime | None = None
-    unavailable_logged: set = field(default_factory=set)
-    device_window: bool = False
-    stat_at: datetime | None = None
-    stat_heating: bool = False
-    off_noted_set: bool = False
-    occ_raw: bool | None = None
-    occ_raw_since: datetime | None = None
-    occ_settled: bool | None = None
-    unreach_since: datetime | None = None
-    mismatch_since: datetime | None = None
-    real_unavail_since: datetime | None = None  # the optional real thermostat is unavailable since
-    tracker: learn.SegmentTracker = field(default_factory=learn.SegmentTracker)
-
-
-_DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
 def _hm(minutes: int) -> str:
@@ -155,12 +84,14 @@ REASON_TEXT = {
 }
 
 
-def local_now() -> datetime:
-    """Naive local time, as used by the engine."""
-    return dt_util.now().replace(tzinfo=None)
-
-
-class Controller:
+class Controller(
+    WarningsMixin,
+    PresenceMixin,
+    LearningMixin,
+    ThermostatMixin,
+    HeatingStatsMixin,
+    GlobalFeaturesMixin,
+):
     """Owns the data and drives all rooms."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -441,7 +372,6 @@ class Controller:
                 "until": self.calendar_away_end.isoformat() if self.calendar_away_end else None,
             }
         return {"source": None, "until": None}
-
 
     # --- editing (used by the websocket API and options flow) ----------------
 
@@ -737,7 +667,7 @@ class Controller:
         await self._record_stats(now)
         self._notify()
 
-    # --- heating statistics ---------------------------------------------------
+    # --- room readings ---------------------------------------------------------
 
     def device_window_open(self, room: RoomConfig) -> bool:
         """A thermostat of the room (e.g. Better Thermostat with its own window sensor) reports an open window."""
@@ -746,350 +676,6 @@ class Controller:
             if state is not None and state.attributes.get("window_open") is True:
                 return True
         return False
-
-    def bt_drives_setpoint(self, room: RoomConfig) -> bool:
-        """Better Thermostat sets the real thermostat's setpoint itself, so it differs from the room target.
-
-        Newer Better Thermostat versions (`control_mode` optimal / PID) use the TRV setpoint as a valve
-        actuator (e.g. 6.5 to close, 30.5 to open) and list the TRVs they control in `calibration_balance`
-        (a JSON string) and `calibrator_health`.
-        """
-        for entity in room.climates:
-            state = self.hass.states.get(entity)
-            if state is None:
-                continue
-            for attr in ("calibration_balance", "calibrator_health"):
-                value = state.attributes.get(attr)
-                if isinstance(value, str):
-                    try:
-                        value = json.loads(value)
-                    except ValueError:
-                        continue
-                if isinstance(value, dict) and room.real_entity in value:
-                    return True
-        return False
-
-    def _heating_signal(self, room: RoomConfig) -> str | None:
-        """"heating" or "idle" from the real thermostat behind Better Thermostat (read only), None if unknown.
-
-        Uses its state or hvac_action, else the valve opening in the attribute `level` (0 to 1, as Homematic IP
-        reports; its `valve` attribute is something else and stays at 4 even when the valve is closed).
-        """
-        if not (room.real_enabled and room.real_entity):
-            return None
-        state = self.hass.states.get(room.real_entity)
-        if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
-            return None
-        attrs = state.attributes
-        if state.state == "heating" or attrs.get("hvac_action") == "heating":
-            return "heating"
-        known = "hvac_action" in attrs
-        try:
-            return "heating" if float(attrs["level"]) > 0 else "idle"
-        except (KeyError, TypeError, ValueError):
-            return "idle" if known else None
-
-    def _is_heating(self, room: RoomConfig) -> bool:
-        signal = self._heating_signal(room)
-        if signal is not None:
-            return signal == "heating"
-        for entity in room.climates:
-            state = self.hass.states.get(entity)
-            if state is None or state.state in (STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN):
-                continue
-            action = state.attributes.get("hvac_action")
-            if action is not None:
-                if action == "heating":
-                    return True
-                continue
-            try:
-                if float(state.attributes["temperature"]) >= float(state.attributes["current_temperature"]) + 1:
-                    return True
-            except (KeyError, TypeError, ValueError):
-                continue
-        return False
-
-    async def _record_stats(self, now: datetime) -> None:
-        """Add the time since the last look to today's heating minutes of every room that was heating."""
-        day = now.date().isoformat()
-        changed = False
-        for room in self.rooms.values():
-            rt = self.runtime[room.id]
-            if rt.stat_at is not None and rt.stat_heating:
-                minutes = min((now - rt.stat_at).total_seconds() / 60, 5.0)
-                if minutes > 0:
-                    days = self.data.stats.setdefault(room.id, {})
-                    days[day] = round(days.get(day, 0.0) + minutes, 2)
-                    changed = True
-            rt.stat_at, rt.stat_heating = now, self._is_heating(room)
-        if changed and (self._stats_saved is None or now - self._stats_saved >= timedelta(minutes=10)):
-            self._stats_saved = now
-            for days in self.data.stats.values():
-                for old in sorted(days)[:-800]:
-                    del days[old]
-            await self._store.async_save(self.data)
-
-    async def async_merge_stats(self, room_id: str, days: dict[str, float]) -> None:
-        """Fill in days (from the recorder) that have no number yet; today is left to the live recording."""
-        if room_id not in self.rooms:
-            return
-        today = local_now().date().isoformat()
-        mine = self.data.stats.setdefault(room_id, {})
-        for day, minutes in days.items():
-            if day < today and day not in mine:
-                mine[day] = round(float(minutes), 2)
-        self.data.stats_seeded = True
-        await self._store.async_save(self.data)
-
-    # --- optional global features ------------------------------------------
-
-    def _calendar_event(self, entity: str, match: str) -> tuple[bool, datetime | None, str]:
-        """Whether the calendar currently has an event with a matching title; returns its end and title."""
-        state = self.hass.states.get(entity)
-        if state is None or state.state != STATE_ON:
-            return False, None, ""
-        title = state.attributes.get("message") or ""
-        if not calendar_matches(title, match):
-            return False, None, title
-        end = None
-        raw = state.attributes.get("end_time")
-        if raw:
-            try:
-                end = datetime.fromisoformat(str(raw))
-            except ValueError:
-                end = None
-        return True, end, title
-
-    def _update_calendar_away(self, now: datetime) -> None:
-        feature = self.data.settings.feature("calendar_away")
-        active, end, title = (False, None, "")
-        if feature["enabled"] and feature["entity"]:
-            active, end, title = self._calendar_event(feature["entity"], feature["match"])
-        if active != self.calendar_away:
-            self.log(
-                f"Away from calendar started ('{title}'" + (f", until {end:%Y-%m-%d %H:%M})" if end else ")")
-                if active else "Away from calendar ended"
-            )
-        self.calendar_away, self.calendar_away_end, self.calendar_away_text = active, end, title
-
-    def _update_free_day(self, now: datetime) -> None:
-        settings = self.data.settings
-        reasons: list[str] = []
-        workday = settings.feature("workday")
-        if workday["enabled"] and workday["entity"]:
-            state = self.hass.states.get(workday["entity"])
-            if state is not None and workday_sensor_says_holiday(
-                state.state, state.attributes.get("workdays"), now.weekday()
-            ):
-                reasons.append(f"workday sensor is off on a working weekday ({workday['entity']})")
-        holiday = settings.feature("holiday")
-        if holiday["enabled"] and holiday["entity"]:
-            state = self.hass.states.get(holiday["entity"])
-            if state is not None and state.state == STATE_ON:
-                reasons.append(f"holiday sensor is on ({holiday['entity']})")
-        calendar = settings.feature("free_calendar")
-        if calendar["enabled"] and calendar["entity"]:
-            active, _end, title = self._calendar_event(calendar["entity"], calendar["match"])
-            if active:
-                reasons.append(f"calendar event '{title}'")
-        self.free_day = bool(reasons)
-        self.free_reason = "; ".join(reasons)
-        key = self.free_reason if self.free_day else ""
-        if key != self._last_free:
-            if self._last_free is not None or self.free_day:
-                weekday = settings.feature("free_day")["weekday"]
-                self.log(
-                    f"Free day: {self.free_reason}; using the blocks of {_DAY_NAMES[int(weekday) % 7]}"
-                    if self.free_day
-                    else "Free day ended, normal weekday schedule"
-                )
-            self._last_free = key
-
-    async def _update_forecast(self, now: datetime) -> None:
-        feature = self.data.settings.feature("forecast")
-        if not (feature["enabled"] and feature["entity"]):
-            self.forecast_warm, self.forecast_max = False, None
-            return
-        if self._forecast_at is None or now - self._forecast_at > timedelta(minutes=30):
-            self._forecast_at = now
-            try:
-                response = await self.hass.services.async_call(
-                    "weather", "get_forecasts", {"type": "daily", "entity_id": feature["entity"]},
-                    blocking=True, return_response=True,
-                )
-                items = (response or {}).get(feature["entity"], {}).get("forecast", [])
-                today = now.date().isoformat()
-                item = next((i for i in items if str(i.get("datetime", "")).startswith(today)), items[0] if items else None)
-                self.forecast_max = float(item["temperature"]) if item and item.get("temperature") is not None else None
-                self._forecast_failed = False
-            except (HomeAssistantError, KeyError, TypeError, ValueError) as err:
-                if not self._forecast_failed:
-                    self.log(f"Forecast unavailable ({feature['entity']}): {err}", level=logging.WARNING)
-                self._forecast_failed = True
-                self.forecast_max = None
-        warm = self.forecast_max is not None and self.forecast_max >= float(feature["max_temp"])
-        if warm != self.forecast_warm:
-            self.log(
-                f"Forecast cutoff: today's maximum {self.forecast_max:g} °C is "
-                + (f"at or above {float(feature['max_temp']):g} °C, heating paused" if warm else f"below {float(feature['max_temp']):g} °C, heating allowed")
-                if self.forecast_max is not None else "Forecast cutoff ended"
-            )
-        self.forecast_warm = warm
-
-    # --- warnings ---------------------------------------------------------------
-
-    def _check_real(self, now: datetime) -> None:
-        """Log when a room's real thermostat becomes unavailable and when it is back.
-
-        It is read only, so nothing breaks: heating detection falls back to the room thermostat.
-        """
-        for room in self.rooms.values():
-            rt = self.runtime[room.id]
-            if not (room.real_enabled and room.real_entity):
-                rt.real_unavail_since = None
-                continue
-            state = self.hass.states.get(room.real_entity)
-            down = state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN)
-            if down and rt.real_unavail_since is None:
-                rt.real_unavail_since = now
-                starting = self._started_at is not None and now - self._started_at < STARTUP_GRACE
-                self.log(
-                    f"Real thermostat {room.real_entity} is unavailable; heating is detected from the room thermostat"
-                    + (" (still starting up)" if starting else ""),
-                    room.name, logging.INFO if starting else logging.WARNING,
-                )
-            elif not down and rt.real_unavail_since is not None:
-                rt.real_unavail_since = None
-                self.log(f"Real thermostat {room.real_entity} is available again", room.name)
-
-    async def _check_warnings(self, now: datetime) -> None:
-        """Raise and clear warnings: thermostat unavailable, room not reaching its target, real device not following."""
-        cfg = self.data.settings.feature("warnings")
-        if not cfg["enabled"]:
-            self.warnings = {}
-            return
-        active: dict[str, str] = {}
-        for room in self.rooms.values():
-            rt = self.runtime[room.id]
-            if rt.real_unavail_since is not None:
-                minutes = int((now - rt.real_unavail_since).total_seconds() // 60)
-                if minutes >= int(cfg["unavailable_minutes"]):
-                    active[f"{room.id}:real_unavailable"] = (
-                        f"{room.name}: the real thermostat {room.real_entity} has been unavailable for {minutes} min"
-                    )
-            states = [self.hass.states.get(e) for e in room.climates]
-            state = next((s for s in states if s is not None and s.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)), None)
-            # unavailable (every thermostat of the room)
-            if state is None:
-                rt.unavail_since = rt.unavail_since or now
-                minutes = int((now - rt.unavail_since).total_seconds() // 60)
-                if minutes >= int(cfg["unavailable_minutes"]):
-                    active[f"{room.id}:unavailable"] = f"{room.name}: the thermostat has been unavailable for {minutes} min"
-                continue
-            rt.unavail_since = None
-            window = rt.window_since is not None or self.device_window_open(room)
-            if window != rt.device_window and rt.window_since is None:
-                self.log("Window open (reported by the thermostat); warnings and learning paused" if window
-                         else "Window closed (reported by the thermostat)", room.name)
-            rt.device_window = window
-            # not reaching the target; preheating raises the target before its block starts,
-            # so the clock only starts with the block itself
-            current = self.room_temperature(room)
-            target = rt.decision.target if rt.decision is not None and not rt.decision.hold else None
-            if (
-                current is not None and target is not None and state.state != STATE_OFF
-                and not window and rt.learning != "preheat" and current < target - 1.0
-            ):
-                rt.unreach_since = rt.unreach_since or now
-                hours = (now - rt.unreach_since).total_seconds() / 3600
-                if hours >= float(cfg["unreachable_hours"]):
-                    active[f"{room.id}:unreachable"] = (
-                        f"{room.name}: {current:g} °C, the target of {target:g} °C has not been reached for {hours:.1f} h"
-                    )
-            else:
-                rt.unreach_since = None
-            # the real device does not follow Better Thermostat; skipped when Better Thermostat
-            # moves the real setpoint on purpose (valve control), as the setpoints then never match
-            if room.real_enabled and room.real_entity and not self.bt_drives_setpoint(room):
-                real = self.hass.states.get(room.real_entity)
-                try:
-                    gap = abs(float(real.attributes["temperature"]) - float(state.attributes["temperature"])) if real is not None else None
-                except (KeyError, TypeError, ValueError):
-                    gap = None
-                real_off = real is not None and real.state == STATE_OFF
-                if gap is not None and gap >= float(cfg["mismatch"]) and state.state != STATE_OFF and not window and not real_off:
-                    rt.mismatch_since = rt.mismatch_since or now
-                    if (now - rt.mismatch_since) >= timedelta(minutes=30):
-                        active[f"{room.id}:mismatch"] = f"{room.name}: the real thermostat differs by {gap:g} °C from the room thermostat"
-                else:
-                    rt.mismatch_since = None
-            else:
-                rt.mismatch_since = None
-        # swap before awaiting the notifications: an evaluation running meanwhile must see the new
-        # set, or it raises (and notifies) the same warning a second time
-        previous, self.warnings = self.warnings, active
-        for key, text in previous.items():
-            if key not in active:
-                self.log(f"Resolved: {text}", kind="warning")
-        raised = [text for key, text in active.items() if key not in previous]
-        for text in raised:
-            self.log(f"Warning: {text}", level=logging.WARNING, kind="warning")
-        if cfg["notify"]:
-            for text in raised:
-                await self.async_notify("Thermoplan", text)
-
-    def _check_missing(self, now: datetime) -> None:
-        """A Repairs issue for every configured entity that no longer exists (renamed or deleted).
-
-        Missing means: not in the entity registry and no state. Checked only once HA runs and the
-        startup grace has passed, so integrations that load late are not reported.
-        """
-        if not self.hass.is_running or self._started_at is None or now - self._started_at < STARTUP_GRACE:
-            return
-        registry = er.async_get(self.hass)
-        wanted: dict[str, object] = {}
-        for ref in entity_references(self.data.settings, list(self.rooms.values())):
-            if registry.async_get(ref.entity) is not None or self.hass.states.get(ref.entity) is not None:
-                continue
-            wanted[f"{MISSING_PREFIX}{ref.room_id or 'global'}_{ref.kind}_{ref.entity}"] = ref
-        issues = ir.async_get(self.hass).issues
-        existing = {iid for (domain, iid) in issues if domain == DOMAIN and iid.startswith(MISSING_PREFIX)}
-        for issue_id in existing - wanted.keys():
-            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
-            self.log(f"Configured entity exists again or is no longer used ({issue_id[len(MISSING_PREFIX):]})", kind="warning")
-        for issue_id, ref in wanted.items():
-            if issue_id in existing:
-                continue
-            ir.async_create_issue(
-                self.hass,
-                DOMAIN,
-                issue_id,
-                is_fixable=False,
-                severity=ir.IssueSeverity.ERROR if ref.kind == "thermostat" else ir.IssueSeverity.WARNING,
-                translation_key=f"missing_{ref.kind}",
-                translation_placeholders={"entity": ref.entity, "room": ref.room_name or ""},
-            )
-            self.log(f"Configured entity {ref.entity} ({ref.kind}) does not exist", ref.room_name,
-                     level=logging.WARNING, kind="warning")
-
-    # --- learning: preheating and coasting --------------------------------------
-
-    def _fit(self, room_id: str) -> learn.Model:
-        raw = self.data.learning.get(room_id, {}).get("samples", [])
-        return learn.fit([learn.Sample.from_dict(s) for s in raw])
-
-    def _outdoor_any(self, room: RoomConfig) -> float | None:
-        """Outdoor temperature for the model: the room's or the global sensor, else the forecast's weather entity."""
-        for cutoff in (self._cutoff_for(room), self.data.settings.cutoff):
-            value = self._outdoor(cutoff)
-            if value is not None:
-                return value
-        entity = self.data.settings.feature("forecast").get("entity")
-        state = self.hass.states.get(entity) if entity else None
-        try:
-            return float(state.attributes["temperature"]) if state is not None else None
-        except (KeyError, TypeError, ValueError):
-            return None
 
     def room_temperature(self, room: RoomConfig) -> float | None:
         """The external room sensor if set, else the average of the thermostats' own readings."""
@@ -1125,128 +711,6 @@ class Controller:
                 rt.occ_settled = raw
                 self.log(f"Room {'occupied' if raw else 'empty'}" + (f" for {delay} min" if delay else ""), room.name)
         return rt.occ_settled
-
-    def _learning_active(self, room: RoomConfig) -> bool:
-        return bool(self.data.settings.feature("learning")["enabled"] and room.learn_enabled)
-
-    async def _learn_sample(self, room: RoomConfig, rt: RoomRuntime, now: datetime) -> None:
-        """Feed the segment tracker with what the thermostat does right now."""
-        if not self._learning_active(room):
-            rt.tracker = learn.SegmentTracker()
-            return
-        state = next((st for st in map(self.hass.states.get, room.climates)
-                      if st is not None and st.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)), None)
-        if state is None:
-            return
-        current = self.room_temperature(room)
-        if current is None:
-            return
-        try:
-            setpoint = float(state.attributes.get("temperature"))
-        except (TypeError, ValueError):
-            setpoint = None
-        kind = learn.classify(state.state, current, setpoint, self._heating_signal(room) or state.attributes.get("hvac_action"))
-        sample = rt.tracker.update(now, kind, current, self._outdoor_any(room),
-                                   valid=rt.window_since is None and not self.device_window_open(room))
-        if sample is None:
-            return
-        entry = self.data.learning.setdefault(room.id, {"samples": []})
-        entry["samples"] = (entry["samples"] + [sample.to_dict()])[-learn.MAX_SAMPLES:]
-        self.models[room.id] = self._fit(room.id)
-        what = "heated up" if sample.kind == learn.HEAT else "cooled down"
-        self.log(
-            f"Learned: the room {what} {abs(sample.delta):.1f} °C in {sample.minutes:.0f} min "
-            f"({abs(sample.rate) * 60:.1f} °C/h, outdoor {sample.t_out if sample.t_out is not None else '?'} °C)",
-            room.name, kind="learning",
-        )
-        await self._store.async_save(self.data)
-
-    def _learned_target(
-        self, room: RoomConfig, rt: RoomRuntime, now: datetime, schedule: Schedule | None,
-        free_weekday: int | None, current_target: float | None, offset: float,
-        minimum: float | None, maximum: float | None,
-    ) -> tuple[float, str] | None:
-        """Preheat before a warmer block or coast before a cooler one, when the model is ready."""
-        cfg = self.data.settings.feature("learning")
-        rt.learning, rt.learn_note = None, ""
-        if not self._learning_active(room) or schedule is None or current_target is None:
-            rt.learn_state = None
-            return None
-        # keep an earlier decision until the block starts (no flapping)
-        held = rt.learn_state
-        if held and now < held["until"]:
-            rt.learning, rt.learn_note = held["kind"], held["note"]
-            return held["target"], held["note"]
-        rt.learn_state = None
-        model = self.models.get(room.id) or learn.Model(None, None, 0, 0)
-        cur = self.room_temperature(room)
-        if cur is None:
-            return None
-        change = next_change(schedule, now, free_weekday, horizon=int(cfg["max_lead"]) + 15)
-        if change is None:
-            return None
-        minutes, raw_next = change
-        next_target, _ = adjust(raw_next, offset=offset, minimum=minimum, maximum=maximum)
-        if next_target is None:
-            return None
-        outdoor = self._outdoor_any(room)
-        at = now + timedelta(minutes=minutes)
-        if cfg["preheat"] and next_target > current_target + 0.5 and cur < next_target - 0.2 and model.ready(int(cfg["min_samples"])):
-            lead = learn.time_to_reach(model, cur, next_target, outdoor)
-            if lead is not None and minutes <= min(lead + 5, float(cfg["max_lead"])):
-                note = f"preheating for {at:%H:%M}: about {lead:.0f} min needed from {cur:g} °C"
-                rt.learn_state = {"kind": "preheat", "target": next_target, "until": at, "note": note}
-                rt.learning, rt.learn_note = "preheat", note
-                self.log(f"Preheating started: {note}", room.name, kind="learning")
-                return next_target, note
-        if cfg["coast"] and next_target < current_target - 0.5 and cur > next_target and model.k is not None:
-            predicted = learn.temp_after(model, cur, minutes, outdoor, heating=False)
-            later = next_change(schedule, at, free_weekday, horizon=int(cfg["coast_min_block"]) + 5)
-            short_dip = later is not None and later[0] < int(cfg["coast_min_block"])  # heats up again soon
-            if predicted is not None and predicted >= next_target + float(cfg["coast_margin"]) and not short_dip:
-                note = f"coasting until {at:%H:%M}: without heating about {predicted:.1f} °C by then"
-                rt.learn_state = {"kind": "coast", "target": next_target, "until": at, "note": note}
-                rt.learning, rt.learn_note = "coast", note
-                self.log(f"Coasting started: {note}", room.name, kind="learning")
-                return next_target, note
-        return None
-
-    def learning_overview(self) -> dict:
-        """Everything the Learning tab shows."""
-        cfg = self.data.settings.feature("learning")
-        rooms = []
-        for room in self.rooms.values():
-            model = self.models.get(room.id) or learn.Model(None, None, 0, 0)
-            outdoor = self._outdoor_any(room)
-            example = learn.time_to_reach(model, 18.0, 20.0, outdoor) if model.power else None
-            rooms.append({
-                "id": room.id, "name": room.name, "enabled": room.learn_enabled,
-                "k": model.k, "power": model.power, "n_heat": model.n_heat, "n_idle": model.n_idle,
-                "ready": model.ready(int(cfg["min_samples"])), "outdoor": outdoor,
-                "example_minutes": example,
-                "state": self.runtime[room.id].learning, "note": self.runtime[room.id].learn_note,
-                "samples": list(reversed(self.data.learning.get(room.id, {}).get("samples", [])))[:15],
-                "all_samples": self.data.learning.get(room.id, {}).get("samples", []),
-                "thermostats": room.climates, "room_temperature": self.room_temperature(room),
-            })
-        events = [e for e in reversed(self.events) if e.get("kind") == "learning"][:30]
-        return {"settings": cfg, "rooms": rooms, "events": events}
-
-    async def async_reset_learning(self, room_id: str | None = None) -> None:
-        for rid in list(self.rooms):
-            if room_id is None or rid == room_id:
-                self.data.learning.pop(rid, None)
-                self.models[rid] = learn.Model(None, None, 0, 0)
-                self.runtime[rid].learn_state = None
-                self.runtime[rid].tracker = learn.SegmentTracker()
-        self.log("Learning reset" + (f" for {self.rooms[room_id].name}" if room_id in self.rooms else " for all rooms"), kind="learning")
-        await self._store.async_save(self.data)
-        await self.async_evaluate()
-
-    def _cancel_presence_timer(self) -> None:
-        if self._presence_cancel is not None:
-            self._presence_cancel()
-            self._presence_cancel = None
 
     async def _evaluate_room(self, room: RoomConfig, now: datetime, away_now: bool) -> None:
         rt = self.runtime[room.id]
@@ -1413,20 +877,6 @@ class Controller:
             return False
         return open_for >= timedelta(minutes=room.window_open_delay)
 
-    async def async_notify(self, title: str, message: str) -> None:
-        """Send a notification when notifications are switched on in the settings."""
-        settings = self.data.settings
-        if not settings.notify_enabled:
-            return
-        service = settings.notify_service or "persistent_notification.create"
-        domain, _, name = service.partition(".")
-        try:
-            await self.hass.services.async_call(
-                domain, name or "create", {"title": title, "message": message}, blocking=True
-            )
-        except HomeAssistantError as err:
-            self.log(f"Notification via {service} failed: {err}", level=logging.WARNING)
-
     def _cutoff_for(self, room: RoomConfig) -> CutoffSettings:
         if room.cutoff_scope == CUTOFF_NONE:
             return CutoffSettings(enabled=False)
@@ -1460,224 +910,3 @@ class Controller:
                 except (KeyError, TypeError, ValueError):
                     pass
         return None
-
-    # --- applying ---------------------------------------------------------
-
-    async def _apply(self, room: RoomConfig, rt: RoomRuntime, decision: Decision) -> None:
-        if decision.hold:
-            return
-        before = (rt.last_sent, rt.sent_off)
-        rt.last_sent = decision.target if decision.target is not None else (
-            None if room.off_mode == OFF_HVAC else room.off_target)
-        rt.sent_off = decision.target is None
-        reached = False
-        for entity in room.climates:
-            reached = await self._apply_one(room, rt, decision, entity) or reached
-        if not reached:
-            rt.last_sent, rt.sent_off = before  # nothing was sent: keep what the thermostats really have
-        rt.take_control = False
-
-    async def _apply_one(self, room: RoomConfig, rt: RoomRuntime, decision: Decision, entity: str) -> bool:
-        """Bring one thermostat to the decision; False when it is unavailable."""
-        state = self.hass.states.get(entity)
-        if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
-            if entity not in rt.unavailable_logged:
-                rt.unavailable_logged.add(entity)
-                # right after a start, integrations such as Better Thermostat are often still loading
-                starting = self._started_at is not None and local_now() - self._started_at < STARTUP_GRACE
-                self.log(
-                    f"Thermostat {entity} is unavailable, nothing sent" + (" (still starting up)" if starting else ""),
-                    room.name, logging.INFO if starting else logging.WARNING,
-                )
-            return False
-        if entity in rt.unavailable_logged:
-            rt.unavailable_logged.discard(entity)
-            self.log(f"Thermostat {entity} is available again", room.name)
-        current = state.attributes.get("temperature")
-        if state.state != STATE_OFF:
-            await self._mark_off(room, entity, False)  # it is on again, whoever did that
-        try:
-            if decision.target is None:
-                if room.off_mode == OFF_HVAC:
-                    if state.state != STATE_OFF:
-                        await self._call("set_hvac_mode", room, entity, hvac_mode="off")
-                    await self._mark_off(room, entity, True)  # we want it off, so this off state is ours
-                else:
-                    await self._ensure_target(room, entity, state.state, current, room.off_target)
-            else:
-                await self._ensure_target(room, entity, state.state, current, decision.target)
-        except HomeAssistantError as err:
-            self.log(f"Could not control {entity}: {err}", room.name, logging.WARNING)
-        return True
-
-    def _off_by_us(self, room: RoomConfig, entity: str) -> bool:
-        off = self.data.state.off_by_us
-        return entity in off or (entity == room.climate_entity and room.id in off)  # older versions stored room ids
-
-    async def _ensure_target(
-        self, room: RoomConfig, entity: str, hvac: str, current: object, target: float
-    ) -> None:
-        rt = self.runtime[room.id]
-        if hvac == STATE_OFF:
-            if self._off_by_us(room, entity) or rt.take_control:
-                await self._call("set_hvac_mode", room, entity, hvac_mode="heat")
-                await self._mark_off(room, entity, False)
-            else:
-                # Switched off by something else (e.g. Better Thermostat's window handling, or by hand).
-                if entity not in rt.off_noted:
-                    rt.off_noted.add(entity)
-                    self.log(
-                        f"Thermostat {entity} is off but was not switched off by Thermoplan (window handling "
-                        "of Better Thermostat, or by hand); leaving it alone until it is on again "
-                        "or you reset the manual change",
-                        room.name,
-                    )
-                return
-        rt.off_noted.discard(entity)
-        try:
-            if abs(float(current) - target) <= SEND_TOLERANCE:
-                return
-        except (TypeError, ValueError):
-            pass
-        await self._call("set_temperature", room, entity, temperature=target)
-
-    async def _mark_off(self, room: RoomConfig, entity: str, ours: bool) -> None:
-        """Remember (persistently) whether a thermostat that is off was switched off by us."""
-        off = self.data.state.off_by_us
-        if ours and entity not in off:
-            off.append(entity)
-        elif not ours and (entity in off or (entity == room.climate_entity and room.id in off)):
-            if entity in off:
-                off.remove(entity)
-            if entity == room.climate_entity and room.id in off:
-                off.remove(room.id)
-        else:
-            return
-        await self._store.async_save(self.data)
-
-    async def _call(self, service: str, room: RoomConfig, entity: str, **data: object) -> None:
-        self.runtime[room.id].last_command = local_now()
-        current = self.hass.states.get(entity)
-        was = (
-            f"thermostat was {current.state}, target {current.attributes.get('temperature')}"
-            if current is not None
-            else "thermostat state unknown"
-        )
-        multi = f" on {entity}" if len(room.climates) > 1 else ""
-        text = f"Sent climate.{service} {data}{multi} ({was})"
-        event = self.runtime[room.id].current_event
-        if event is not None:  # show it under the decision that caused it
-            event["detail"] = f"{event['detail']}; {text}" if event.get("detail") else text
-            _LOGGER.info("[%s] %s", room.name, text)
-        else:
-            self.log(text, room.name)
-        await self.hass.services.async_call(
-            "climate",
-            service,
-            {"entity_id": entity, **data},
-            blocking=True,
-        )
-
-    # --- state change handlers -------------------------------------------
-
-    @callback
-    def _other_changed(self, event: Event) -> None:
-        entity_id = event.data["entity_id"]
-        new = event.data["new_state"]
-        if entity_id == self.data.settings.person_entity and new is not None:
-            old = event.data.get("old_state")
-            if old is not None and old.state == new.state:
-                return  # only attributes changed (e.g. GPS position)
-            self._cancel_presence_timer()  # a new state replaces a pending switch
-            before = old.state if old is not None else "unknown"
-            matching = [r for r in self.data.settings.presence_rules if r.state.casefold() == new.state.casefold()
-                        and (not r.from_state or r.from_state.casefold() == before.casefold())]
-            matching.sort(key=lambda r: not r.from_state)  # a rule with a "from" is more specific
-            if not matching:
-                self.log(f"Presence: {entity_id} changed from '{before}' to '{new.state}'; no rule matches, profile unchanged")
-            if matching:
-                rule = matching[0]
-                source = f"presence rule: {entity_id} changed from '{before}' to '{new.state}'"
-                delay = self.data.settings.feature("presence_delay")
-                if rule.delay is not None:
-                    minutes = int(rule.delay)
-                else:
-                    minutes = int(delay["minutes"]) if delay["enabled"] and new.state.casefold() != "home" else 0
-                if minutes > 0:
-                    self.log(f"{source}; switching to '{rule.profile}' in {minutes} min unless it changes back")
-                    # A plain lambda would run in the executor (off the event loop), where
-                    # async_create_task is not allowed; a @callback runs on the loop.
-                    @callback
-                    def _fire(_now, profile=rule.profile, src=source, expected=new.state) -> None:
-                        self.hass.async_create_task(self._presence_fire(profile, src, expected))
-
-                    self._presence_cancel = async_call_later(self.hass, minutes * 60, _fire)
-                else:
-                    self.hass.async_create_task(self.async_set_profile(rule.profile, source))
-                return
-        self.hass.async_create_task(self.async_evaluate())
-
-    async def _presence_fire(self, profile: str, source: str, expected_state: str) -> None:
-        self._presence_cancel = None
-        person = self.hass.states.get(self.data.settings.person_entity or "")
-        if person is not None and person.state.casefold() == expected_state.casefold():
-            await self.async_set_profile(profile, source + f" (kept for the delay)")
-
-    @callback
-    def _climate_changed(self, event: Event) -> None:
-        new = event.data["new_state"]
-        room = next(
-            (r for r in self.rooms.values() if event.data["entity_id"] in r.climates),
-            None,
-        )
-        if room is None or new is None:
-            return
-        old = event.data.get("old_state")
-        if (old is None or old.state in (STATE_UNAVAILABLE, STATE_UNKNOWN)) and new.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
-            self.hass.async_create_task(self.async_evaluate())  # a thermostat came back (e.g. after a restart): apply the target now
-            return
-        if room.override_minutes <= 0:
-            return
-        rt = self.runtime[room.id]
-        own = rt.last_command is not None and local_now() - rt.last_command < COMMAND_GRACE
-        if (
-            old is not None and not own and old.state != new.state
-            and STATE_UNAVAILABLE not in (old.state, new.state) and STATE_UNKNOWN not in (old.state, new.state)
-        ):
-            window = ""
-            if room.window_sensors:
-                window = "; window " + ("open" if rt.window_since is not None else "closed")
-            self.log(f"Thermostat changed from {old.state} to {new.state} (not by Thermoplan{window})", room.name)
-        if new.state in (STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN):
-            return  # window logic or our own off command
-        try:
-            temp = float(new.attributes.get("temperature"))
-        except (TypeError, ValueError):
-            return
-        if rt.last_command is not None and local_now() - rt.last_command < COMMAND_GRACE:
-            if rt.last_sent is not None and abs(temp - rt.last_sent) > DEFAULT_TOLERANCE:
-                self.log(
-                    f"Thermostat reports {temp:g} °C shortly after our command ({rt.last_sent:g} °C); ignored",
-                    room.name,
-                )
-            return  # the thermostat is still reacting to our own command
-        if rt.sent_off:
-            if room.off_mode != OFF_HVAC and abs(temp - room.off_target) < 0.01:
-                return
-            manual = True  # turned on while we had it off
-        else:
-            manual = is_manual_change(rt.last_sent, temp, DEFAULT_TOLERANCE)
-        if manual and rt.decision is not None and rt.decision.reason is Reason.HOLD:
-            self.log(f"Manual change detected ({temp:g} °C on the thermostat); hold cancelled for this room", room.name)
-            self.hass.async_create_task(self.async_cancel_holds([room.id]))
-            return
-        if manual and rt.decision is not None and rt.decision.reason is not Reason.WINDOW:
-            rt.override = Override(local_now(), room.override_minutes)
-            self.log(
-                f"Manual change detected ({temp:g} °C on the thermostat, expected "
-                f"{'off' if rt.sent_off else rt.last_sent}); schedule paused for {room.override_minutes} min",
-                room.name,
-            )
-            rt.sent_off = False
-            rt.last_sent = temp
-            self.hass.async_create_task(self.async_evaluate())

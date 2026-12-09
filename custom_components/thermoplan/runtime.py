@@ -1,0 +1,94 @@
+"""Runtime state and constants shared by the controller and its parts."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+from homeassistant.util import dt as dt_util
+
+from .engine import learning as learn
+from .engine.cutoff import OutdoorCutoff
+from .engine.decision import Decision
+from .engine.override import Override
+
+# Every controller module logs under the controller's name, so existing logger settings keep working.
+LOGGER = logging.getLogger(f"{__package__}.controller")
+
+SEND_TOLERANCE = 0.3
+# Thermostat updates this soon after our own command are not manual changes.
+COMMAND_GRACE = timedelta(seconds=45)
+STARTUP_GRACE = timedelta(minutes=5)  # unavailable thermostats are expected this long after a start
+MISSING_PREFIX = "missing_"  # repair issue ids for configured entities that no longer exist
+LOG_MAX_EVENTS = 30000  # a hard limit besides the age (30 days at most)
+EVAL_INTERVAL = timedelta(minutes=1)
+
+
+@dataclass
+class Hold:
+    """A temporary fixed target (or offset) for some rooms; ``rooms`` None means every room."""
+
+    rooms: list[str] | None
+    mode: str  # "fixed" or "offset"
+    value: float
+    started: datetime
+    until: datetime
+
+    def covers(self, room_id: str) -> bool:
+        return self.rooms is None or room_id in self.rooms
+
+    def to_dict(self) -> dict:
+        return {"rooms": self.rooms, "mode": self.mode, "value": self.value,
+                "started": self.started.isoformat(), "until": self.until.isoformat()}
+
+    @classmethod
+    def from_dict(cls, raw: dict) -> Hold:
+        return cls(raw.get("rooms"), raw["mode"], float(raw["value"]),
+                   datetime.fromisoformat(raw["started"]), datetime.fromisoformat(raw["until"]))
+
+
+@dataclass
+class RoomRuntime:
+    """Mutable per-room state that is not persisted."""
+
+    cutoff: OutdoorCutoff
+    last_sent: float | None = None
+    sent_off: bool = False
+    override: Override | None = None
+    last_command: datetime | None = None
+    decision: Decision | None = None
+    target: float | None = None
+    logged: tuple | None = None  # last (reason, target) written to the log
+    prev_target: float | None = None  # target before the last logged change
+    take_control: bool = False  # switch the thermostat on even if someone else turned it off
+    current_event: dict | None = None  # decision event of this evaluation; commands attach to it
+    off_noted: set = field(default_factory=set)
+    cutoff_logged: bool | None = None
+    base_target: float | None = None  # scheduled target before adjustments
+    adjustments: str = ""
+    window_since: datetime | None = None
+    window_notified: bool = False
+    learning: str | None = None  # "preheat" or "coast" while the learned model changes the target
+    learn_note: str = ""
+    learn_state: dict | None = None
+    unavail_since: datetime | None = None
+    unavailable_logged: set = field(default_factory=set)
+    device_window: bool = False
+    stat_at: datetime | None = None
+    stat_heating: bool = False
+    off_noted_set: bool = False
+    occ_raw: bool | None = None
+    occ_raw_since: datetime | None = None
+    occ_settled: bool | None = None
+    unreach_since: datetime | None = None
+    mismatch_since: datetime | None = None
+    real_unavail_since: datetime | None = None  # the optional real thermostat is unavailable since
+    tracker: learn.SegmentTracker = field(default_factory=learn.SegmentTracker)
+
+
+
+
+def local_now() -> datetime:
+    """Naive local time, as used by the engine."""
+    return dt_util.now().replace(tzinfo=None)
