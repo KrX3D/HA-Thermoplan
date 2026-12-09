@@ -52,6 +52,10 @@ for (const [key, name, cur, target, reason] of rooms) {
   entities[`sensor.room_${key}`] = { platform: "thermoplan", translation_key: "room_target", device_id: key };
   devices[key] = { name };
 }
+// next schedule switch and learned preheating (room sensor attributes)
+const today = (hh, mm) => { const d = new Date(); d.setHours(hh, mm, 0, 0); return d.toISOString(); };
+Object.assign(states["sensor.room_kitchen"].attributes, { next_change: today(17, 0), next_target: 21.5, preheat_start: today(16, 20), preheat_minutes: 35 });
+Object.assign(states["sensor.room_living"].attributes, { next_change: today(22, 30), next_target: null });
 const hass = { language: lang, states, entities, devices, user: { is_admin: true }, callService: async () => {}, callWS: async () => ({}) };
 
 await import("../../custom_components/thermoplan/frontend/thermoplan-card.js");
@@ -82,6 +86,10 @@ if (params.get("check")) {
   const tiles = () => [...card.shadowRoot.querySelectorAll(".profile-select option")].map((o) => o.textContent);
   expect(vis('[data-ref="profiles"]') && vis('[data-ref="awayRow"]') && vis('[data-ref="warn"]') && vis('[data-ref="list"]') && vis(".strip"), "default shows all sections");
   expect(!vis('[data-ref="seasonHead"]'), "season strip replaces the badge");
+  const L = (en, de) => (lang === "de" ? de : en);
+  const rowText = (name) => [...card.shadowRoot.querySelectorAll(".roomlist .room")].find((r) => r.textContent.includes(name))?.textContent || "";
+  expect(rowText("Kitchen").includes("→ 21.5 °C") && rowText("Kitchen").includes(L("preheat", "Vorheizen")), "next switch + preheat: " + rowText("Kitchen"));
+  expect(rowText("Living room").includes("→ " + L("off", "aus")) && !rowText("Living room").includes(L("preheat", "Vorheizen")), "next switch to off: " + rowText("Living room"));
   // season strip: handles at 1 Oct and after 30 Apr, highlighted in two parts (over the new year)
   const root = card.shadowRoot;
   const strip = root.querySelector(".strip");

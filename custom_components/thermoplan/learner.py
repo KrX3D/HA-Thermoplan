@@ -8,7 +8,7 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 
 from .engine import learning as learn
 from .engine.adjust import adjust
-from .engine.schedule import Schedule, next_change
+from .engine.schedule import Schedule, next_change, next_switch
 from .model import RoomConfig
 from .runtime import LEARN_SETTLE, RoomRuntime
 
@@ -133,7 +133,7 @@ class LearningMixin:
             lead = learn.time_to_reach(model, cur, next_target, outdoor)
             if lead is not None and minutes <= min(lead + 5, float(cfg["max_lead"])):
                 note = f"preheating for {at:%H:%M}: about {lead:.0f} min needed from {cur:g} °C"
-                rt.learn_state = {"kind": "preheat", "target": next_target, "until": at, "note": note}
+                rt.learn_state = {"kind": "preheat", "target": next_target, "until": at, "note": note, "start": now, "lead": lead}
                 rt.learning, rt.learn_note = "preheat", note
                 self.log(f"Preheating started: {note}", room.name, kind="learning")
                 return next_target, note
@@ -148,6 +148,43 @@ class LearningMixin:
                 self.log(f"Coasting started: {note}", room.name, kind="learning")
                 return next_target, note
         return None
+
+    def _plan_next(
+        self, room: RoomConfig, rt: RoomRuntime, now: datetime, schedule: Schedule | None,
+        free_weekday: int | None, current_target: float | None, offset: float,
+        minimum: float | None, maximum: float | None,
+    ) -> None:
+        """Next schedule switch and the (planned) preheat start, for the room sensor's attributes."""
+        rt.next_at = rt.next_target = rt.preheat_start = rt.preheat_minutes = None
+        if schedule is None:  # no schedule, outside the season or away without an away profile
+            return
+        held = rt.learn_state
+        if held and held["kind"] == "preheat" and now < held["until"]:  # preheating right now
+            rt.next_at, rt.next_target = held["until"], held["target"]
+            rt.preheat_start = held.get("start")
+            rt.preheat_minutes = round(held["lead"]) if held.get("lead") is not None else None
+            return
+        change = next_switch(schedule, now, free_weekday)
+        if change is None:
+            return
+        minutes, raw_next = change
+        rt.next_at = now.replace(second=0, microsecond=0) + timedelta(minutes=minutes)
+        rt.next_target = adjust(raw_next, offset=offset, minimum=minimum, maximum=maximum)[0] if raw_next is not None else None
+        cfg = self.data.settings.feature("learning")
+        cur = self.room_temperature(room)
+        model = self.models.get(room.id)
+        if (
+            rt.next_target is None or current_target is None or cur is None or model is None
+            or not cfg["preheat"] or not self._learning_active(room)
+            or rt.next_target <= current_target + 0.5 or cur >= rt.next_target - 0.2
+            or not model.ready(int(cfg["min_samples"]))
+        ):
+            return
+        lead = learn.time_to_reach(model, cur, rt.next_target, self._outdoor_any(room))
+        if lead is None:
+            return
+        rt.preheat_minutes = round(lead)
+        rt.preheat_start = rt.next_at - timedelta(minutes=min(lead + 5, float(cfg["max_lead"])))
 
     def learning_overview(self) -> dict:
         """Everything the Learning tab shows."""

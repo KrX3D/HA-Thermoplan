@@ -798,6 +798,11 @@ class Controller(
             room, rt, now, schedule, free_weekday, adjusted,
             offset, room.min_temp if room.limits_enabled else None, room.max_temp if room.limits_enabled else None,
         )
+        self._plan_next(
+            room, rt, now, schedule if self.season_active and not (away_now and not use_away_profile) else None,
+            free_weekday, adjusted, offset,
+            room.min_temp if room.limits_enabled else None, room.max_temp if room.limits_enabled else None,
+        )
         if learned is not None:
             adjusted, learn_text = learned
             notes.append(learn_text)

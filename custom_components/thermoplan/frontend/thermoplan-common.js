@@ -14,6 +14,7 @@ const STRINGS = {
     season_off: "Outside heating season",
     rooms: "Rooms",
     hold: "Hold", boost_btn: "Boost", boost_title: "Raise this room for a while (set in Settings)", hold_cancel_btn: "Cancel", until: "until",
+    next_title: "Next schedule switch", preheat: "preheat", preheat_title: "Learned preheating starts (or started) at this time",
     legend_overview: "Current temperature: blue = below the plan, green = on plan (within 0.5 °C), orange = above the plan.  ▲ heating wanted, ▼ room is warmer than the target (no heating).",
     real_short: "device", real_title: "What the real thermostat behind Better Thermostat is set to",
     away_calendar: "Away (calendar) until", away_manual: "Away until",
@@ -49,6 +50,7 @@ const STRINGS = {
     season_off: "Außerhalb der Heizperiode",
     rooms: "Räume",
     hold: "Halten", boost_btn: "Boost", boost_title: "Diesen Raum für eine Weile anheben (in den Einstellungen festgelegt)", hold_cancel_btn: "Abbrechen", until: "bis",
+    next_title: "Nächster Wechsel im Zeitplan", preheat: "Vorheizen", preheat_title: "Gelerntes Vorheizen beginnt (oder begann) um diese Zeit",
     legend_overview: "Ist-Temperatur: blau = unter dem Plan, grün = im Plan (innerhalb 0,5 °C), orange = über dem Plan.  ▲ es soll geheizt werden, ▼ Raum ist wärmer als das Ziel (keine Heizung).",
     real_short: "Gerät", real_title: "Worauf das echte Thermostat hinter Better Thermostat eingestellt ist",
     away_calendar: "Abwesend (Kalender) bis", away_manual: "Abwesend bis",
@@ -414,6 +416,14 @@ function roomView(hass, room) {
     status.push(mini(tr(hass, "hold_cancel_btn"), () => hass.callService("thermoplan", "cancel_hold", { rooms: [room.name] })));
   } else if (attrs.boost_enabled) {
     status.push(mini(tr(hass, "boost_btn"), () => hass.callService("thermoplan", "boost", { rooms: [room.name] }), tr(hass, "boost_title")));
+  }
+  if (attrs.next_change) {
+    const hm = (iso) => new Date(iso).toLocaleTimeString(hass.language, { hour: "2-digit", minute: "2-digit" });
+    const next = attrs.next_target === null || attrs.next_target === undefined ? tr(hass, "off") : fmt(attrs.next_target);
+    status.push(h("span", { class: "muted next", title: tr(hass, "next_title") }, `${hm(attrs.next_change)} → ${next}`));
+    if (attrs.preheat_start) {
+      status.push(h("span", { class: "muted next", title: tr(hass, "preheat_title") }, `· ${tr(hass, "preheat")} ${hm(attrs.preheat_start)}`));
+    }
   }
   if (reason === "override" && room.button) {
     status.push(mini(tr(hass, "reset_override"), () => hass.callService("button", "press", { entity_id: room.button })));
