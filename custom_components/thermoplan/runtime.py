@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import Any
 
 from homeassistant.util import dt as dt_util
 
@@ -97,6 +98,15 @@ class RoomRuntime:
     tracker: learn.SegmentTracker = field(default_factory=learn.SegmentTracker)
     learn_settle_until: datetime | None = None  # a thermostat came back; learning waits until then
     learn_paused: str | None = None  # why learning ignores the data right now (logged on change)
+    fan_state: str | None = None  # on | off | manual | unavailable (None = no fan)
+    fan_reason: str | None = None  # why, see engine.fan.fan_wanted
+    fan_sent: Any = None  # engine.fan.FanWanted Thermoplan last brought the fan to
+    fan_sent_at: datetime | None = None
+    fan_manual_until: datetime | None = None  # changed by hand: left alone until then
+    fan_heat_last: datetime | None = None  # the room was last seen heating (run-on time)
+    fan_unavail_since: datetime | None = None
+    fan_noted: set = field(default_factory=set)  # (entity, setting) the fan cannot follow, logged once
+    fan_error: str | None = None  # last service error, logged once
 
 
 

@@ -156,6 +156,10 @@
       "title": "Thermoplan: real thermostat of {room} not found",
       "description": "The real thermostat `{entity}` configured for the room **{room}** no longer exists (renamed or deleted). Its valve and heating state are not read.\n\nOpen [Thermoplan](/thermoplan) and choose the new entity, or switch the feature off. This message disappears by itself once the entity exists again."
     },
+    "missing_fan": {
+      "title": "Thermoplan: fan of {room} not found",
+      "description": "The fan `{entity}` configured for the room **{room}** no longer exists (renamed or deleted). It is not switched.\n\nOpen [Thermoplan](/thermoplan) and choose the new entity, or switch the feature off. This message disappears by itself once the entity exists again."
+    },
     "missing_temp_sensor": {
       "title": "Thermoplan: external temperature sensor of {room} not found",
       "description": "The external temperature sensor `{entity}` configured for the room **{room}** no longer exists (renamed or deleted). The thermostat readings are used instead.\n\nOpen [Thermoplan](/thermoplan) and choose the new entity, or switch the feature off. This message disappears by itself once the entity exists again."
@@ -203,6 +207,7 @@
   },
   "exceptions": {
     "warning_unavailable": { "message": "{room}: the thermostat has been unavailable for {minutes} min" },
+    "warning_fan_unavailable": { "message": "{room}: the fan {entity} has been unavailable for {minutes} min" },
     "warning_real_unavailable": { "message": "{room}: the real thermostat {entity} has been unavailable for {minutes} min" },
     "warning_unreachable": { "message": "{room}: {current} °C, the target of {target} °C has not been reached for {hours} h" },
     "warning_mismatch": { "message": "{room}: the real thermostat differs by {gap} °C from the room thermostat" },

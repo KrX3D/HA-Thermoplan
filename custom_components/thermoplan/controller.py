@@ -44,6 +44,7 @@ from .const import DOMAIN, HOLD_MAX_OFFSET, HOLD_MAX_TEMP, HOLD_MIN_TEMP
 from .schedy_import import ImportResult
 from .store import LogStore, ThermoplanStore
 from .checks import WarningsMixin
+from .fans import FanMixin
 from .features import GlobalFeaturesMixin
 from .heating import HeatingStatsMixin
 from .learner import LearningMixin
@@ -93,6 +94,7 @@ class Controller(
     ThermostatMixin,
     HeatingStatsMixin,
     GlobalFeaturesMixin,
+    FanMixin,
 ):
     """Owns the data and drives all rooms."""
 
@@ -699,6 +701,7 @@ class Controller(
 
         for room in self.rooms.values():
             await self._evaluate_room(room, now, away_now)
+        await self._release_fans()
         self._check_real(now)
         self._check_bt_effect(now)
         await self._check_warnings(now)
@@ -894,6 +897,7 @@ class Controller(
                 rt.current_event = self.log(f"Target {decision.target:g} °C{was}: {why} ({detail})", room.name)
             rt.prev_target = decision.target if decision.target is not None else rt.prev_target
         await self._apply(room, rt, decision)
+        await self._fan_room(room, rt, now, away=away_now)
 
     async def _track_window(self, room: RoomConfig, rt: RoomRuntime, now: datetime) -> bool:
         """Log window changes and return whether the window should act on the thermostat now."""

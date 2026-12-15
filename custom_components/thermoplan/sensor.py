@@ -67,6 +67,13 @@ class RoomTargetSensor(ThermoplanEntity, SensorEntity):
             "real_state": state.state,
         }
 
+    def _fan_attributes(self, rt) -> dict:
+        room = self._controller.rooms.get(self._room_id)
+        if room is None or room.fan is None:
+            return {}
+        return {"fan_entity": room.fan, "fan": rt.fan_state, "fan_reason": rt.fan_reason,
+                "fan_manual_until": rt.fan_manual_until.isoformat() if rt.fan_manual_until else None}
+
     @staticmethod
     def _iso(when) -> str | None:
         """Naive local engine time as an ISO string with the HA time zone (usable in templates)."""
@@ -99,6 +106,7 @@ class RoomTargetSensor(ThermoplanEntity, SensorEntity):
             **self._next_attributes(rt),
             **self._hold_attributes(),
             **self._real_attributes(),
+            **self._fan_attributes(rt),
             "override_until": (
                 (rt.override.started + timedelta(minutes=rt.override.minutes)).isoformat()
                 if rt.override

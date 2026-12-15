@@ -77,6 +77,7 @@ class State:
     away_resume: str | None = None  # ISO datetime
     off_by_us: list[str] = field(default_factory=list)  # room ids whose thermostat Thermoplan switched off
     holds: list[dict] = field(default_factory=list)  # running holds / boosts, see controller.Hold
+    fan_on_by_us: list[str] = field(default_factory=list)  # fan entity ids Thermoplan turned on
 
 
 @dataclass
@@ -254,6 +255,24 @@ class RoomConfig:
     temp_sensor: str | None = None  # external room temperature, used for display, learning and warnings
     occ_present_delay: int = 0  # minutes the room must be occupied before the present action applies
     occ_absent_delay: int = 0  # minutes the room must be empty before the absent action applies
+    fan_enabled: bool = False  # optional fan that moves the warm air down (destratification)
+    fan_entity: str | None = None
+    fan_trigger: str = "season"  # season | heating
+    fan_run_on: int = 10  # minutes after heating stops (trigger heating)
+    fan_on_minutes: int = 0  # 0 = continuous, else on this long every fan_every_minutes
+    fan_every_minutes: int = 30
+    fan_speed: int = 30  # percentage
+    fan_preset: str | None = None  # preset mode instead of the percentage
+    fan_direction: str | None = None  # forward | reverse | None (not set)
+    fan_boost_enabled: bool = False  # faster while preheating
+    fan_boost_speed: int = 60
+    fan_occupancy: bool = False  # off while the room is empty (needs the occupancy feature)
+    fan_quiet_enabled: bool = False
+    fan_quiet_start: int = 1320  # minutes of the day, may cross midnight
+    fan_quiet_end: int = 420
+    fan_low_target_run: bool = False  # also run while the target is below fan_min_target
+    fan_min_target: float = 19.0
+    fan_manual_minutes: int = 60  # leave the fan alone this long after a change Thermoplan did not make
 
     @property
     def climates(self) -> list[str]:
@@ -308,7 +327,30 @@ class RoomConfig:
             temp_sensor=data.get("temp_sensor") or None,
             occ_present_delay=int(data.get("occ_present_delay") or 0),
             occ_absent_delay=int(data.get("occ_absent_delay") or 0),
+            fan_enabled=bool(data.get("fan_enabled", False)),
+            fan_entity=data.get("fan_entity") or None,
+            fan_trigger=data.get("fan_trigger") or "season",
+            fan_run_on=int(data.get("fan_run_on", 10)),
+            fan_on_minutes=int(data.get("fan_on_minutes", 0)),
+            fan_every_minutes=int(data.get("fan_every_minutes", 30)),
+            fan_speed=int(data.get("fan_speed", 30)),
+            fan_preset=data.get("fan_preset") or None,
+            fan_direction=data.get("fan_direction") or None,
+            fan_boost_enabled=bool(data.get("fan_boost_enabled", False)),
+            fan_boost_speed=int(data.get("fan_boost_speed", 60)),
+            fan_occupancy=bool(data.get("fan_occupancy", False)),
+            fan_quiet_enabled=bool(data.get("fan_quiet_enabled", False)),
+            fan_quiet_start=int(data.get("fan_quiet_start", 1320)),
+            fan_quiet_end=int(data.get("fan_quiet_end", 420)),
+            fan_low_target_run=bool(data.get("fan_low_target_run", False)),
+            fan_min_target=float(data.get("fan_min_target", 19.0)),
+            fan_manual_minutes=int(data.get("fan_manual_minutes", 60)),
         )
+
+    @property
+    def fan(self) -> str | None:
+        """The fan entity when the fan feature is on."""
+        return self.fan_entity if self.fan_enabled and self.fan_entity else None
 
 
 @dataclass(frozen=True)
@@ -343,6 +385,8 @@ def entity_references(settings: Settings, rooms: list[RoomConfig]) -> list[Entit
             pairs.append(("real_thermostat", room.real_entity))
         if room.temp_sensor_enabled:
             pairs.append(("temp_sensor", room.temp_sensor))
+        if room.fan:
+            pairs.append(("fan", room.fan))
         if room.cutoff_scope == CUTOFF_ROOM and room.cutoff.enabled:
             pairs += [("room_outdoor_sensor", room.cutoff.outdoor_sensor), ("room_weather", room.cutoff.weather_entity)]
         refs += [EntityRef(k, e, room.id, room.name) for k, e in pairs if e]

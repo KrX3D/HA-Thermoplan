@@ -1306,3 +1306,114 @@ async def test_bt_not_followed_skipped_and_device_hint(hass, hass_storage):
     controller.data.settings.features["warnings"] = {**controller.data.settings.feature("warnings"), "enabled": False}
     await controller._check_warnings(now)
     assert controller.warnings == {}
+
+
+FAN = "fan.ceiling"
+FAN_ATTRS = {"supported_features": 1 | 4 | 16 | 32, "percentage_step": 1.0, "percentage": 0, "direction": "forward"}
+
+
+async def _fan_setup(hass, hass_storage, room=None, fan_state="off"):
+    hass.states.async_set(ROOM, "heat", {"temperature": 21, "current_temperature": 20})
+    hass.states.async_set(FAN, fan_state, FAN_ATTRS)
+    async_mock_service(hass, "climate", "set_temperature")
+    calls = []
+    for service in ("turn_on", "turn_off", "set_percentage", "set_direction", "set_preset_mode"):
+        calls_for = async_mock_service(hass, "fan", service)
+        calls.append(calls_for)
+    entry = await _setup(hass, hass_storage, {
+        "fan_enabled": True, "fan_entity": FAN, "fan_speed": 40, "fan_direction": "reverse",
+        "window_sensors": ["binary_sensor.window"], **(room or {}),
+    })
+    controller = entry.runtime_data
+    room_id = next(iter(controller.rooms))
+    controller.data.room_plans[room_id] = {"Home": "s"}
+    await controller.async_evaluate()
+    await hass.async_block_till_done()
+
+    def sent():
+        return sorted(((c.service, {k: v for k, v in c.data.items() if k != "entity_id"}) for cs in calls for c in cs),
+                      key=lambda x: x[0])
+
+    return controller, room_id, sent, calls
+
+
+async def test_fan_runs_in_season_and_stops_for_an_open_window(hass, hass_storage):
+    controller, room_id, sent, calls = await _fan_setup(hass, hass_storage)
+    assert sent() == [("set_direction", {"direction": "reverse"}), ("turn_on", {"percentage": 40})]
+    assert controller.data.state.fan_on_by_us == [FAN]
+    rt = controller.runtime[room_id]
+    assert (rt.fan_state, rt.fan_reason) == ("on", "season")
+    sensor = next(s for s in hass.states.async_all("sensor") if s.attributes.get("fan_entity") == FAN)
+    assert sensor.attributes["fan"] == "on"
+
+    hass.states.async_set(FAN, "on", {**FAN_ATTRS, "percentage": 40, "direction": "reverse"})
+    for c in calls:
+        c.clear()
+    await controller.async_evaluate()
+    assert sent() == []  # already there: no command every minute
+
+    hass.states.async_set("binary_sensor.window", "on")
+    await controller.async_evaluate()
+    await hass.async_block_till_done()
+    assert sent() == [("turn_off", {})]
+    assert rt.fan_reason == "window"
+    assert any(e.get("kind") == "fan" and "window" in e["message"] for e in controller.events)
+
+
+async def test_fan_left_alone_outside_season_and_when_not_ours(hass, hass_storage):
+    controller, room_id, sent, calls = await _fan_setup(hass, hass_storage, {"fan_min_target": 25.0}, fan_state="on")
+    assert sent() == []  # target 21 is below 25: off wanted, but the fan was not turned on by Thermoplan
+    assert controller.runtime[room_id].fan_reason == "low_target"
+    controller.data.settings.season_start, controller.data.settings.season_end = (1, 1), (1, 2)
+    await controller.async_evaluate()
+    assert sent() == [] and controller.runtime[room_id].fan_reason == "out_of_season"
+
+
+async def test_fan_changed_by_hand_is_left_alone(hass, hass_storage):
+    from datetime import timedelta
+
+    from custom_components.thermoplan.controller import local_now
+
+    controller, room_id, sent, calls = await _fan_setup(hass, hass_storage, {"fan_manual_minutes": 30})
+    rt = controller.runtime[room_id]
+    hass.states.async_set(FAN, "on", {**FAN_ATTRS, "percentage": 40, "direction": "reverse"})
+    await controller.async_evaluate()
+    hass.states.async_set(FAN, "on", {**FAN_ATTRS, "percentage": 90, "direction": "reverse"})
+    await controller.async_evaluate()
+    assert rt.fan_state == "on"  # within the grace after our command: the fan may still be catching up
+    rt.fan_sent_at = local_now() - timedelta(minutes=2)
+    for c in calls:
+        c.clear()
+    await controller.async_evaluate()
+    assert rt.fan_state == "manual" and sent() == []
+    assert FAN not in controller.data.state.fan_on_by_us
+    hass.states.async_set("binary_sensor.window", "on")
+    await controller.async_evaluate()
+    assert sent() == []  # paused: not even the window turns it off
+    rt.fan_manual_until = local_now() - timedelta(minutes=1)
+    await controller.async_evaluate()
+    assert sent() == []  # the fan is the user's now; Thermoplan only turns off fans it turned on
+    assert rt.fan_reason == "window"
+
+
+async def test_fan_unavailable_is_warned_and_released_when_switched_off(hass, hass_storage):
+    from datetime import timedelta
+
+    from custom_components.thermoplan.controller import local_now
+
+    controller, room_id, sent, calls = await _fan_setup(hass, hass_storage)
+    hass.states.async_set(FAN, "unavailable")
+    await controller.async_evaluate()
+    controller.runtime[room_id].fan_unavail_since = local_now() - timedelta(hours=1)
+    await controller.async_evaluate()
+    assert f"{room_id}:fan_unavailable" in controller.warnings
+    assert "fan" in controller.warnings[f"{room_id}:fan_unavailable"]
+
+    hass.states.async_set(FAN, "on", {**FAN_ATTRS, "percentage": 40})
+    controller.rooms[room_id].fan_enabled = False
+    for c in calls:
+        c.clear()
+    await controller.async_evaluate()
+    await hass.async_block_till_done()
+    assert sent() == [("turn_off", {})]
+    assert controller.data.state.fan_on_by_us == []
