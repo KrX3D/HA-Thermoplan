@@ -1,6 +1,7 @@
 // Rooms tab: add, edit and remove rooms (thermostats).
 import { addStrings, h, errText } from "./thermoplan-common.js";
 import { card, fieldRow, entitySelect, featureCard, saveBar, markSaved } from "./thermoplan-settings.js";
+import { entityOptions, isOpening } from "./thermoplan-entity-logic.js";
 
 addStrings(
   {
@@ -13,7 +14,8 @@ addStrings(
     off_hvac: "Turn the thermostat off", off_fixed: "Set a fixed temperature",
     room_off_target: "Off temperature (°C)",
     room_off_target_help: "Some thermostats only accept 4.5 as off.",
-    room_windows: "Window sensors", room_windows_help: "Optional. Only needed if the thermostat does not handle windows itself (e.g. without Better Thermostat). The room is off while any selected sensor is open.",
+    room_windows: "Window sensors", room_windows_help: "Optional. Only needed if the thermostat does not handle windows itself (e.g. without Better Thermostat). The room is off while any selected sensor is open. Window and door sensors are listed; search to find any other binary sensor.",
+    entity_search: "Search by name or entity ID", entity_none_found: "Nothing found.",
     room_cutoff: "Outdoor cutoff", room_cutoff_scope: "Use",
     scope_global: "Global settings", scope_room: "Settings for this room only", scope_off: "Disabled",
     save_room: "Save room", delete_room: "Delete room", confirm_delete_room: "Delete this room?",
@@ -36,9 +38,6 @@ addStrings(
     rf_window_notify: "Also send a notification", rf_window_notify_help: "Sent with the notification settings on the Settings tab (pick your phone there under \"Send via\").", rf_window_notify_off: "Notifications are switched off on the Settings tab, so nothing is sent yet.",
     rf_real: "Real thermostat", rf_real_help: "The device behind Better Thermostat. Its actual setting is shown next to the room on the Overview, so you can see what Better Thermostat really sent.",
     rf_real_entity: "Thermostat",
-    rf_more_climates: "Weitere Thermostate in diesem Raum", rf_more_climates_help: "Jedes Thermostat des Raums bekommt dieselbe Zieltemperatur. Leer lassen, wenn der Raum nur eines hat.",
-    rf_sensor: "Raumtemperatur-Sensor", rf_sensor_help: "Ein externer Sensor für die echte Raumtemperatur. Wird für Übersicht, Warnungen und Lernen statt der Messung des Thermostats genutzt.",
-    rf_sensor_entity: "Sensor", rf_occ_present_after: "nach (Min.)", rf_occ_absent_after: "nach (Min.)",
     rf_more_climates: "More thermostats in this room", rf_more_climates_help: "Every thermostat of the room gets the same target. Leave empty if the room has only one.",
     rf_sensor: "Room temperature sensor", rf_sensor_help: "An external sensor for the real room temperature. Used for the Overview, warnings and learning instead of the thermostat's own reading.",
     rf_sensor_entity: "Sensor", rf_occ_present_after: "after (min)", rf_occ_absent_after: "after (min)",
@@ -53,7 +52,11 @@ addStrings(
     off_hvac: "Thermostat ausschalten", off_fixed: "Feste Temperatur setzen",
     room_off_target: "Aus-Temperatur (°C)",
     room_off_target_help: "Manche Thermostate akzeptieren nur 4,5 als Aus.",
-    room_windows: "Fenstersensoren", room_windows_help: "Optional. Nur nötig, wenn das Thermostat Fenster nicht selbst behandelt (z. B. ohne Better Thermostat). Der Raum ist aus, solange ein gewählter Sensor offen ist.",
+    room_windows: "Fenstersensoren", room_windows_help: "Optional. Nur nötig, wenn das Thermostat Fenster nicht selbst behandelt (z. B. ohne Better Thermostat). Der Raum ist aus, solange ein gewählter Sensor offen ist. Fenster- und Türsensoren werden angezeigt; über die Suche findest du jeden anderen Binärsensor.",
+    entity_search: "Nach Name oder Entitäts-ID suchen", entity_none_found: "Nichts gefunden.",
+    rf_more_climates: "Weitere Thermostate in diesem Raum", rf_more_climates_help: "Jedes Thermostat des Raums bekommt dieselbe Zieltemperatur. Leer lassen, wenn der Raum nur eines hat.",
+    rf_sensor: "Raumtemperatur-Sensor", rf_sensor_help: "Ein externer Sensor für die echte Raumtemperatur. Wird für Übersicht, Warnungen und Lernen statt der Messung des Thermostats genutzt.",
+    rf_sensor_entity: "Sensor", rf_occ_present_after: "nach (Min.)", rf_occ_absent_after: "nach (Min.)",
     room_cutoff: "Außentemperatur-Abschaltung", room_cutoff_scope: "Verwenden",
     scope_global: "Globale Einstellungen", scope_room: "Nur Einstellungen für diesen Raum", scope_off: "Deaktiviert",
     save_room: "Raum speichern", delete_room: "Raum löschen", confirm_delete_room: "Diesen Raum löschen?",
@@ -92,7 +95,24 @@ const DEFAULTS = {
 };
 
 const toNum = (v) => (v === null || v === undefined || v === "" ? null : Number(v));
-const OPENING_CLASSES = ["window", "door", "opening", "garage_door"];
+
+// Checkbox list with a search box: friendly name + entity id, A-Z. Typing filters in place (no
+// re-render, so the input keeps focus); a query also finds entities the filter leaves out.
+function entityChecklist(hass, T, { prefix, filter, exclude = [], get, set, height = 200 }) {
+  const list = h("div", { class: "entity-list", style: `display:flex;flex-direction:column;gap:2px;max-height:${height}px;overflow:auto` });
+  const fill = (query) => {
+    const options = entityOptions(hass.states, { prefix, filter, selected: get(), query, exclude });
+    list.replaceChildren(...(options.length ? options.map((o) => h("label", { style: "display:flex;gap:6px;align-items:baseline" },
+      h("input", { type: "checkbox", checked: get().includes(o.id), onchange: (ev) => {
+        set(ev.target.checked ? [...get(), o.id] : get().filter((x) => x !== o.id));
+      } }),
+      h("span", {}, o.name, o.name !== o.id ? h("span", { class: "muted" }, " " + o.id) : null)))
+      : [h("div", { class: "muted" }, T("entity_none_found"))]));
+  };
+  fill("");
+  return h("div", { style: "display:flex;flex-direction:column;gap:6px" },
+    h("input", { type: "text", placeholder: T("entity_search"), oninput: (ev) => fill(ev.target.value) }), list);
+}
 
 export function renderRooms({ state, T, call, getHass, load, render }) {
   const hass = getHass();
@@ -129,25 +149,15 @@ export function renderRooms({ state, T, call, getHass, load, render }) {
       d[typeKey] === "schedule" ? h("select", { class: "short", onchange: (ev) => { d[valueKey] = ev.target.value; } },
         h("option", { value: "" }, T("choose")), ...scheduleNames.map((n) => h("option", { value: n, selected: d[valueKey] === n }, n))) : null);
 
-    const climateIds = Object.keys(hass.states).filter((id) => id.startsWith("climate.")).sort();
-    const openingIds = Object.keys(hass.states).filter((id) => id.startsWith("binary_sensor.")
-      && OPENING_CLASSES.includes(hass.states[id].attributes.device_class));
-    const windowIds = [...new Set([...openingIds, ...d.window_sensors])];
-    const checkboxes = h("div", { style: "display:flex;flex-direction:column;gap:4px;max-height:200px;overflow:auto" },
-      ...(windowIds.length ? windowIds : Object.keys(hass.states).filter((id) => id.startsWith("binary_sensor."))).map((id) => h("label", {},
-        h("input", { type: "checkbox", checked: d.window_sensors.includes(id), onchange: (ev) => {
-          d.window_sensors = ev.target.checked ? [...d.window_sensors, id] : d.window_sensors.filter((x) => x !== id);
-        } }), " " + (hass.states[id]?.attributes?.friendly_name || id))));
+    const checkboxes = entityChecklist(hass, T, { prefix: "binary_sensor.", filter: isOpening,
+      get: () => d.window_sensors, set: (v) => { d.window_sensors = v; } });
 
     const cards = [
       card(T("room_general"), null,
         fieldRow(T("room_name"), null, h("input", { type: "text", value: d.name, oninput: (ev) => { d.name = ev.target.value; } })),
         fieldRow(T("room_climate"), T("room_climate_help"), entitySelect(hass, "climate.", d.climate_entity, (v) => { d.climate_entity = v || ""; render(); })),
-        fieldRow(T("rf_more_climates"), T("rf_more_climates_help"), h("div", { style: "display:flex;flex-direction:column;gap:4px;max-height:160px;overflow:auto" },
-          ...climateIds.filter((id) => id !== d.climate_entity).map((id) => h("label", {},
-            h("input", { type: "checkbox", checked: d.extra_climates.includes(id), onchange: (ev) => {
-              d.extra_climates = ev.target.checked ? [...d.extra_climates, id] : d.extra_climates.filter((x) => x !== id);
-            } }), " " + (hass.states[id]?.attributes?.friendly_name || id))))),
+        fieldRow(T("rf_more_climates"), T("rf_more_climates_help"), entityChecklist(hass, T, { prefix: "climate.", exclude: [d.climate_entity], height: 160,
+          get: () => d.extra_climates, set: (v) => { d.extra_climates = v; } })),
         fieldRow(T("room_override"), T("room_override_help"), num("override_minutes", { min: 0, step: 5 }))),
       featureCard(T("rf_sensor"), T("rf_sensor_help"), !!d.temp_sensor_enabled, (v) => { d.temp_sensor_enabled = v; render(); },
         fieldRow(T("rf_sensor_entity"), null, entitySelect(hass, "sensor.", d.temp_sensor, (v) => { d.temp_sensor = v; }, (st) => st.attributes.device_class === "temperature"))),
