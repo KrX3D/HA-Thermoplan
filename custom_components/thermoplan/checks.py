@@ -279,6 +279,12 @@ class WarningsMixin:
                     found[f"{room.id}:real_unavailable"] = (
                         "warning_real_unavailable", {"room": room.name, "entity": room.real_entity, "minutes": minutes}, {}
                     )
+            if room.fan and rt.fan_unavail_since is not None:
+                minutes = int((now - rt.fan_unavail_since).total_seconds() // 60)
+                if minutes >= int(cfg["unavailable_minutes"]):
+                    found[f"{room.id}:fan_unavailable"] = (
+                        "warning_fan_unavailable", {"room": room.name, "entity": room.fan, "minutes": minutes}, {}
+                    )
             states = [self.hass.states.get(e) for e in room.climates]
             state = next((s for s in states if s is not None and s.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)), None)
             # unavailable (every thermostat of the room)

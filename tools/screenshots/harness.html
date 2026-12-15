@@ -62,7 +62,9 @@ const data = {
   },
   state: { active_profile: "Home", previous_profile: null, away_resume: null },
   holds: [{ rooms: ["r3"], room_names: ["Kitchen"], mode: "offset", value: 2, started: new Date().toISOString(), until: new Date(Date.now() + 52 * 60000).toISOString() }],
-  rooms: rooms.map((r) => ({ ...r, off_mode: "hvac_off", off_target: 4.5, override_minutes: 60, window_sensors: [], cutoff_scope: "global" })),
+  rooms: rooms.map((r) => ({ ...r, off_mode: "hvac_off", off_target: 4.5, override_minutes: 60, window_sensors: [], cutoff_scope: "global",
+    ...(r.id === "r1" ? { fan_enabled: true, fan_entity: "fan.living_room_ceiling", fan_on_minutes: 10, fan_every_minutes: 30, fan_speed: 30, fan_direction: "reverse",
+      fan_quiet_enabled: true, fan_quiet_start: 1380, fan_quiet_end: 360 } : {}) })),
 };
 data.rooms[3].off_mode = "fixed";
 data.rooms[0].real_enabled = true; data.rooms[0].real_entity = "climate.living_room_trv";
@@ -115,7 +117,9 @@ const states = Object.fromEntries([
   ["zone.work", { state: "0", attributes: { friendly_name: "Work" } }],
   ["binary_sensor.office_window", { state: "off", attributes: { friendly_name: "Office window", device_class: "window" } }],
   ["binary_sensor.bedroom_window", { state: "off", attributes: { friendly_name: "Bedroom window", device_class: "window" } }],
-  ["sensor.room_living", { state: "22.5", attributes: { climate_entity: "climate.living_room", reason: "schedule", boost_enabled: true, schedule_target: 22.5, real_entity: "climate.living_room_trv", real_target: 24, real_current: 21.8 } }],
+  ["fan.living_room_ceiling", { state: "on", attributes: { friendly_name: "Living room ceiling fan", supported_features: 1 | 4 | 16 | 32, percentage: 30, percentage_step: 1, direction: "reverse" } }],
+  ["sensor.room_living", { state: "22.5", attributes: { climate_entity: "climate.living_room", reason: "schedule", boost_enabled: true, schedule_target: 22.5, real_entity: "climate.living_room_trv", real_target: 24, real_current: 21.8,
+    fan_entity: "fan.living_room_ceiling", fan: "on", fan_reason: "interval_on" } }],
   ["sensor.room_bedroom", { state: "unknown", attributes: { climate_entity: "climate.bedroom", reason: "override", boost_enabled: true, schedule_target: 19 } }],
   ["sensor.room_kitchen", { state: "22.5", attributes: { climate_entity: "climate.kitchen", reason: "hold", schedule_target: 20.5, hold_until: new Date(Date.now() + 52 * 60000).toISOString(), hold_text: "+2 °C", boost_enabled: true } }],
   ["sensor.room_bathroom", { state: "unknown", attributes: { climate_entity: "climate.bathroom", reason: "schedule_off", boost_enabled: true, schedule_target: null } }],

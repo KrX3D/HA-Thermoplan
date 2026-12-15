@@ -17,6 +17,10 @@ const STRINGS = {
     next_title: "Next schedule switch", preheat: "preheat", preheat_title: "Learned preheating starts (or started) at this time",
     legend_overview: "Current temperature: blue = below the plan, green = on plan (within 0.5 °C), orange = above the plan.  ▲ heating wanted, ▼ room is warmer than the target (no heating).",
     real_short: "device", real_title: "What the real thermostat behind Better Thermostat is set to",
+    fan_short: "fan", fan_s_on: "on", fan_s_off: "off", fan_s_manual: "manual", fan_s_unavailable: "unavailable",
+    fan_r_season: "heating season", fan_r_heating: "the room heats", fan_r_run_on: "run-on after heating", fan_r_interval_on: "interval", fan_r_interval_off: "interval pause",
+    fan_r_preheat: "preheating", fan_r_window: "window open", fan_r_away: "away", fan_r_room_off: "room off", fan_r_empty: "room empty", fan_r_quiet: "quiet hours",
+    fan_r_low_target: "lowered temperature", fan_r_idle: "not heating", fan_r_out_of_season: "outside the heating season", fan_r_manual: "changed by hand", fan_r_unavailable: "unavailable",
     away_calendar: "Away (calendar) until", away_manual: "Away until",
     arrow_up: "Heating wanted: the target is above the current temperature",
     arrow_down: "No heating: the room is warmer than the target",
@@ -53,6 +57,10 @@ const STRINGS = {
     next_title: "Nächster Wechsel im Zeitplan", preheat: "Vorheizen", preheat_title: "Gelerntes Vorheizen beginnt (oder begann) um diese Zeit",
     legend_overview: "Ist-Temperatur: blau = unter dem Plan, grün = im Plan (innerhalb 0,5 °C), orange = über dem Plan.  ▲ es soll geheizt werden, ▼ Raum ist wärmer als das Ziel (keine Heizung).",
     real_short: "Gerät", real_title: "Worauf das echte Thermostat hinter Better Thermostat eingestellt ist",
+    fan_short: "Ventilator", fan_s_on: "an", fan_s_off: "aus", fan_s_manual: "manuell", fan_s_unavailable: "nicht erreichbar",
+    fan_r_season: "Heizperiode", fan_r_heating: "der Raum heizt", fan_r_run_on: "Nachlauf nach dem Heizen", fan_r_interval_on: "Intervall", fan_r_interval_off: "Intervallpause",
+    fan_r_preheat: "Vorheizen", fan_r_window: "Fenster offen", fan_r_away: "abwesend", fan_r_room_off: "Raum aus", fan_r_empty: "Raum leer", fan_r_quiet: "Ruhezeit",
+    fan_r_low_target: "abgesenkte Temperatur", fan_r_idle: "heizt nicht", fan_r_out_of_season: "außerhalb der Heizperiode", fan_r_manual: "von Hand geändert", fan_r_unavailable: "nicht erreichbar",
     away_calendar: "Abwesend (Kalender) bis", away_manual: "Abwesend bis",
     arrow_up: "Es soll geheizt werden: das Ziel liegt über der Ist-Temperatur",
     arrow_down: "Keine Heizung: der Raum ist wärmer als das Ziel",
@@ -424,6 +432,10 @@ function roomView(hass, room) {
     if (attrs.preheat_start) {
       status.push(h("span", { class: "muted next", title: tr(hass, "preheat_title") }, `· ${tr(hass, "preheat")} ${hm(attrs.preheat_start)}`));
     }
+  }
+  if (attrs.fan_entity && attrs.fan) {
+    status.push(h("span", { class: "muted next", title: `${attrs.fan_entity}: ${tr(hass, "fan_r_" + attrs.fan_reason)}` },
+      `· ${tr(hass, "fan_short")} ${tr(hass, "fan_s_" + attrs.fan)}`));
   }
   if (reason === "override" && room.button) {
     status.push(mini(tr(hass, "reset_override"), () => hass.callService("button", "press", { entity_id: room.button })));

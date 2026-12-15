@@ -156,6 +156,10 @@
       "title": "Thermoplan: echtes Thermostat von {room} nicht gefunden",
       "description": "Die Einstellung echtes Thermostat `{entity}` des Raums **{room}** existiert nicht mehr (umbenannt oder gelöscht). Ventil und Heizstatus werden nicht gelesen.\n\nÖffne [Thermoplan](/thermoplan) und wähle die neue Entität aus oder schalte die Funktion aus. Diese Meldung verschwindet von selbst, sobald die Entität wieder existiert."
     },
+    "missing_fan": {
+      "title": "Thermoplan: Ventilator von {room} nicht gefunden",
+      "description": "Der Ventilator `{entity}` des Raums **{room}** existiert nicht mehr (umbenannt oder gelöscht). Er wird nicht geschaltet.\n\nÖffne [Thermoplan](/thermoplan) und wähle die neue Entität aus oder schalte die Funktion aus. Diese Meldung verschwindet von selbst, sobald die Entität wieder existiert."
+    },
     "missing_temp_sensor": {
       "title": "Thermoplan: externer Temperatursensor von {room} nicht gefunden",
       "description": "Die Einstellung externer Temperatursensor `{entity}` des Raums **{room}** existiert nicht mehr (umbenannt oder gelöscht). Stattdessen werden die Werte der Thermostate verwendet.\n\nÖffne [Thermoplan](/thermoplan) und wähle die neue Entität aus oder schalte die Funktion aus. Diese Meldung verschwindet von selbst, sobald die Entität wieder existiert."
@@ -203,6 +207,7 @@
   },
   "exceptions": {
     "warning_unavailable": { "message": "{room}: Das Thermostat ist seit {minutes} min nicht erreichbar" },
+    "warning_fan_unavailable": { "message": "{room}: Der Ventilator {entity} ist seit {minutes} min nicht erreichbar" },
     "warning_real_unavailable": { "message": "{room}: Das echte Thermostat {entity} ist seit {minutes} min nicht erreichbar" },
     "warning_unreachable": { "message": "{room}: {current} °C, die Solltemperatur von {target} °C wird seit {hours} h nicht erreicht" },
     "warning_mismatch": { "message": "{room}: Das echte Thermostat weicht um {gap} °C vom Raumthermostat ab" },

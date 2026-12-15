@@ -135,6 +135,33 @@ async def test_invalid_room_rejected(hass, hass_storage, hass_ws_client):
     assert not (await client.receive_json())["success"]
 
 
+async def test_room_fan_settings_are_validated(hass, hass_storage, hass_ws_client):
+    client = await _client(hass, hass_ws_client)
+
+    async def save(name, **fan):
+        await client.send_json_auto_id({"type": "thermoplan/save_room", "name": name,
+                                        "data": {"climate_entity": f"climate.{name.lower()}", **fan}})
+        response = await client.receive_json()
+        await hass.async_block_till_done()
+        return response
+
+    ok = {"fan_enabled": True, "fan_entity": "fan.ceiling", "fan_on_minutes": 10, "fan_every_minutes": 30,
+          "fan_direction": "reverse", "fan_quiet_enabled": True, "fan_quiet_start": 1320, "fan_quiet_end": 420}
+    assert (await save("A", **ok))["success"]
+    for bad in (
+        {"fan_entity": "switch.ceiling"},
+        {"fan_on_minutes": 30},
+        {"fan_quiet_end": 1320},
+        {"fan_speed": 0},
+        {"fan_direction": "up"},
+        {"fan_entity": None},
+    ):
+        assert not (await save("B", **{**ok, "fan_entity": "fan.other", **bad}))["success"], bad
+    response = await save("C", **ok)  # the same fan in a second room
+    assert not response["success"] and "already used" in response["error"]["message"]
+    assert (await save("D", fan_enabled=False, fan_entity="fan.ceiling"))["success"]  # switched off: no conflict
+
+
 async def test_rename_updates_away_profile(hass, hass_storage, hass_ws_client):
     client = await _client(hass, hass_ws_client)
     await client.send_json_auto_id({"type": "thermoplan/set_profiles", "profiles": ["Home", "Eco"]})
