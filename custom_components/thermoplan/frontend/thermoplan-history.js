@@ -3,6 +3,7 @@
 // thermostat, its Thermoplan target sensor and, when set, the real thermostat behind it.
 import { addStrings, h, discover, errText } from "./thermoplan-common.js";
 import { renderHeating } from "./thermoplan-heating.js";
+import { points, windowOpen } from "./thermoplan-history-logic.js";
 
 addStrings(
   {
@@ -54,14 +55,6 @@ const svg = (tag, attrs = {}, ...kids) => {
 const RANGES = [6, 24, 72, 168, 336];
 const num = (v) => (v === null || v === undefined || v === "" || Number.isNaN(Number(v)) ? null : Number(v));
 
-// compressed history -> [{t, state, attrs}] with attributes carried forward
-function points(list) {
-  let attrs = {};
-  return (list || []).map((p) => {
-    if (p.a) attrs = p.a;
-    return { t: (p.lu ?? p.lc ?? p.last_updated ?? 0) * 1000 || Date.parse(p.last_updated), state: p.s ?? p.state, attrs };
-  }).sort((a, b) => a.t - b.t);
-}
 // value at time t from a step series
 function at(series, t) {
   let last = null;
@@ -167,7 +160,7 @@ function chart(data, room, sensorId, realId, t0, t1, hass, T) {
     }
   };
   bands(climate, (p) => p.state === "off", "#9e9e9e");
-  bands(sensor, (p) => p.attrs.reason === "window", "#29b6f6");
+  bands(sensor, windowOpen, "#29b6f6");
   bands(sensor, (p) => p.attrs.reason === "override", "#ffa000");
 
   // lines
@@ -212,7 +205,7 @@ function chart(data, room, sensorId, realId, t0, t1, hass, T) {
       realId ? h("div", { style: "color:#26a69a" }, `${T("leg_real_set")}: ${rl?.state === "off" ? "off" : fmtV(rs?.v)}${clipped}`) : null,
       realId ? h("div", { style: "color:#ffca28" }, `${T("leg_real_cur")}: ${fmtV(rc?.v)}`) : null,
       h("div", { style: "color:#b39ddb" }, `${T("leg_plan")}: ${p?.v === null || p === null ? "off" : fmtV(p.v)}`),
-      reason ? h("div", {}, `${T("tip_status")}: ${T("r_" + reason)}`) : null);
+      reason ? h("div", {}, `${T("tip_status")}: ${T("r_" + reason)}${windowOpen(sn) && reason !== "window" ? ` · ${T("leg_window")}` : ""}`) : null);
     tip.style.display = "block";
     const rel = (ev.clientX - box.left);
     tip.style.left = Math.min(box.width - 190, rel + 14) + "px";
