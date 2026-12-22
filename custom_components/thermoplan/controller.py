@@ -925,7 +925,8 @@ class Controller(
             text, logged = await self.async_texts(
                 "window_open_too_long", {"minutes": int(open_for.total_seconds() // 60), "sensors": ", ".join(open_names)}, {}
             )
-            self.log(logged, room.name, logging.WARNING)
+            # the user asked for this report: an event for the Log tab and the notification, not an integration problem
+            self.log(logged, room.name)
             if room.window_notify:
                 await self.async_notify(f"Thermoplan: {room.name}", text)
         if room.window_mode == "observe":

@@ -1,5 +1,7 @@
 """Controller tests against a simulated Home Assistant (skipped without HA installed)."""
 
+import logging
+
 import pytest
 
 pytest.importorskip("homeassistant")
@@ -298,6 +300,19 @@ async def test_window_observe_only_logs(hass, hass_storage):
     controller, calls = await _target_after_setup(hass, hass_storage, room, {"binary_sensor.window": "on"})
     assert calls[-1].data["temperature"] == 21.0  # the window does not change the thermostat
     assert any(e["message"].startswith("Window opened") for e in controller.events)
+
+
+async def test_window_open_too_long_is_no_warning_in_the_ha_log(hass, hass_storage, caplog):
+    from datetime import timedelta
+
+    room = {"window_sensors": ["binary_sensor.window"], "window_mode": "observe", "window_too_long": 15}
+    controller, _ = await _target_after_setup(hass, hass_storage, room, {"binary_sensor.window": "on"})
+    rt = next(iter(controller.runtime.values()))
+    rt.window_since -= timedelta(minutes=16)
+    caplog.clear()
+    await controller.async_evaluate()
+    assert any(e["message"].startswith("Window open for 16 min") for e in controller.events)
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING and "Window open" in r.getMessage()]
 
 
 async def test_free_day_uses_the_chosen_weekday(hass, hass_storage):
