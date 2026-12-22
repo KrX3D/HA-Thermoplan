@@ -2,3 +2,7 @@
 # 0.13.375 = Home Assistant 2026.10.4. The weekly "Latest Home Assistant"
 # workflow tests against the newest release; bump this pin when it passes.
 pytest-homeassistant-custom-component==0.13.375
+# Home Assistant itself pins habluetooth (7.1.2 in 2026.10.4) only in its
+# bluetooth manifest, so pip takes the newest one. habluetooth 10 removed
+# util.recover_adapter, which the plugin's bluetooth fixture patches.
+habluetooth==7.1.2
