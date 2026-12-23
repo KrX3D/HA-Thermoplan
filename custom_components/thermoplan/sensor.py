@@ -1,11 +1,11 @@
-"""Per-room target and reason."""
+"""Per-room target with its reason, and today's heating time."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.const import UnitOfTemperature
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
+from homeassistant.const import UnitOfTemperature, UnitOfTime
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.util import dt as dt_util
 
@@ -18,7 +18,10 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
     for subentry in entry.subentries.values():
         if subentry.subentry_type == SUBENTRY_ROOM:
             async_add_entities(
-                [RoomTargetSensor(controller, subentry.subentry_id, subentry.title)],
+                [
+                    RoomTargetSensor(controller, subentry.subentry_id, subentry.title),
+                    HeatingTimeSensor(controller, subentry.subentry_id, subentry.title),
+                ],
                 config_subentry_id=subentry.subentry_id,
             )
 
@@ -113,3 +116,33 @@ class RoomTargetSensor(ThermoplanEntity, SensorEntity):
                 else None
             ),
         }
+
+
+class HeatingTimeSensor(ThermoplanEntity, SensorEntity):
+    """Minutes the room was heated today, from the daily heating statistics.
+
+    ``last_reset`` marks the new day for the long-term statistics. TOTAL_INCREASING would take the small step
+    back after a crash (statistics are saved every 10 minutes) for a new day and count those minutes twice.
+    """
+
+    _attr_translation_key = "heating_time_today"
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_state_class = SensorStateClass.TOTAL
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+    _attr_suggested_display_precision = 0
+
+    def __init__(self, controller, room_id: str, title: str) -> None:
+        super().__init__(controller, f"{room_id}_heating_time_today")
+        self._room_id = room_id
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, room_id)},
+            name=title,
+        )
+
+    @property
+    def native_value(self) -> float:
+        return self._controller.heating_minutes_today(self._room_id)
+
+    @property
+    def last_reset(self) -> datetime:
+        return dt_util.start_of_local_day()

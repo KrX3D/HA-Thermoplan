@@ -89,6 +89,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from .const import PLATFORMS
 
     await entry.runtime_data.async_flush_log()  # a reload must not lose the latest events
+    await entry.runtime_data.async_save_stats()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 

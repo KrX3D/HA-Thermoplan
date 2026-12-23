@@ -746,6 +746,67 @@ async def test_heating_time_is_recorded_and_merged(hass, hass_storage):
     assert controller.data.stats_seeded
 
 
+def _heating_time(hass):
+    return next(s for s in hass.states.async_all("sensor") if s.attributes.get("device_class") == "duration")
+
+
+async def test_heating_time_sensor_counts_today_and_restarts_at_midnight(hass, hass_storage, freezer):
+    from datetime import datetime, timedelta
+
+    zone = dt_util.get_default_time_zone()
+    evening = datetime(2026, 1, 10, 23, 50, tzinfo=zone)
+    freezer.move_to(evening)
+    hass.states.async_set(ROOM, "heat", {"temperature": 21, "hvac_action": "heating"})
+    async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    entry = await _setup(hass, hass_storage)
+    controller = entry.runtime_data
+    state = _heating_time(hass)
+    assert float(state.state) == 0
+    assert state.attributes["state_class"] == "total"
+    assert state.attributes["unit_of_measurement"] == "min"
+
+    freezer.move_to(evening + timedelta(minutes=4))
+    await controller.async_evaluate()
+    state = _heating_time(hass)
+    assert float(state.state) == 4
+    assert state.attributes["last_reset"] == datetime(2026, 1, 10, tzinfo=zone).isoformat()
+
+    hass.states.async_set(ROOM, "heat", {"temperature": 21, "hvac_action": "idle"})
+    await controller.async_evaluate()
+    freezer.move_to(evening + timedelta(minutes=11))
+    await controller.async_evaluate()
+    state = _heating_time(hass)
+    assert float(state.state) == 0
+    assert state.attributes["last_reset"] == datetime(2026, 1, 11, tzinfo=zone).isoformat()
+
+
+@pytest.mark.parametrize("how", ["reload", "stop"])
+async def test_heating_time_survives_reload_and_shutdown(hass, hass_storage, freezer, how):
+    from datetime import datetime, timedelta
+
+    from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+
+    noon = datetime(2026, 1, 10, 12, 0, tzinfo=dt_util.get_default_time_zone())
+    freezer.move_to(noon)
+    hass.states.async_set(ROOM, "heat", {"temperature": 21, "hvac_action": "heating"})
+    async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    entry = await _setup(hass, hass_storage)
+    room_id = next(iter(entry.runtime_data.rooms))
+    for minutes in (3, 6):  # the first save is immediate, the next one only 10 minutes later
+        freezer.move_to(noon + timedelta(minutes=minutes))
+        await entry.runtime_data.async_evaluate()
+
+    if how == "reload":
+        await hass.config_entries.async_reload(entry.entry_id)
+    else:
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    assert hass_storage[DOMAIN]["data"]["stats"][room_id] == {"2026-01-10": 6.0}
+    assert float(_heating_time(hass).state) == 6
+
+
 async def test_thermostat_coming_back_is_applied_at_once(hass, hass_storage):
     hass.states.async_set(ROOM, "unavailable")
     calls = async_mock_service(hass, "climate", "set_temperature")
