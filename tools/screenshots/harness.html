@@ -56,7 +56,7 @@ const data = {
     r5: plan("office_work", "office_work", "basic_warmth", "all_off"),
   },
   settings: {
-    season_start: [10, 1], season_end: [4, 30], away_reset_time: "13:00", away_profile: "Saving", person_entity: "person.alex",
+    season_start: [10, 1], season_end: [4, 30], away_reset_time: "13:00", away_profile: "Saving", person_entities: ["person.alex", "person.anna"],
     presence_rules: [{ state: "home", profile: "Home" }, { state: "Work", profile: "Working" }, { state: "not_home", profile: "Home", from_state: "Work", delay: 90 }, { state: "not_home", profile: "Away" }],
     cutoff: { enabled: true, outdoor_sensor: "sensor.outdoor_temperature", weather_entity: "weather.home", off_after_minutes: 30, on_after_minutes: 10, offset: 0, threshold: null },
   },
@@ -90,7 +90,7 @@ const log = [
   ["2026-11-02T18:00:04", "Kitchen", "Target 20.5 °C (was 17 °C): schedule (profile 'Home', schedule 'kitchen_basic', block 17:30-21:00)", "Sent climate.set_temperature {'temperature': 20.5} (thermostat was heat, target 17.0)"],
   ["2026-11-02T17:42:10", "Bedroom", "Manual change detected (23 °C on the thermostat, expected 19); schedule paused for 60 min"],
   ["2026-11-02T17:02:11", "Bedroom", "Manual override expired, schedule applies again"],
-  ["2026-11-02T08:30:00", null, "Profile changed from 'Away' to 'Home' (presence rule: person.alex changed from 'not_home' to 'home')"],
+  ["2026-11-02T08:30:00", null, "Profile changed from 'Away' to 'Home' (presence rule: person.alex changed from 'not_home' to 'home'; household changed from 'not_home' to 'home')"],
   ["2026-11-02T08:29:58", null, "Away period ended"],
   ["2026-10-30T07:15:00", "Office", "Off: outdoor cutoff: outdoor 14.5 °C is at or above 13 °C (profile 'Working', schedule 'office_work', block 07:30-17:00)"],
 ].map(([time, room, message, detail]) => ({ time, room, message, ...(detail ? { detail } : {}) }));
@@ -114,6 +114,7 @@ const states = Object.fromEntries([
   ["calendar.kalender", { state: "off", attributes: { friendly_name: "Kalender" } }],
   ["binary_sensor.thermoplan_problem", { state: "on", attributes: { warnings: ["Bathroom: 17.8 °C, the target of 20 °C has not been reached for 3.4 h"] } }],
   ["person.alex", { state: "home", attributes: { friendly_name: "Alex" } }],
+  ["person.anna", { state: "not_home", attributes: { friendly_name: "Anna" } }],
   ["zone.work", { state: "0", attributes: { friendly_name: "Work" } }],
   ["binary_sensor.office_window", { state: "off", attributes: { friendly_name: "Office window", device_class: "window" } }],
   ["binary_sensor.bedroom_window", { state: "off", attributes: { friendly_name: "Bedroom window", device_class: "window" } }],

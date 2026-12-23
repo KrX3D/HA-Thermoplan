@@ -22,7 +22,7 @@ SAMPLES = 40  # newest learning samples per room
 
 # These files usually end up in public issues: hide who lives here, where they go and what is in
 # their calendar. Presence states "home"/"not_home" are not personal and stay readable.
-SETTINGS_REDACT = {"person_entity", "match"}  # match = calendar event text (free day, calendar away)
+SETTINGS_REDACT = {"person_entities", "person_entity", "match"}  # match = calendar event text (free day, calendar away)
 GLOBAL_REDACT = {"free_reason", "event"}  # free day reason and calendar away event title
 PERSON_ATTR_REDACT = {
     "friendly_name", "latitude", "longitude", "gps_accuracy", "altitude", "user_id", "id",
@@ -35,6 +35,9 @@ _LOG_PATTERNS = (
     # Anchored on the person so "Profile changed from 'A' to 'B'" keeps its profile names; the presence
     # source also ends a "Profile changed ... (presence rule: ...)" line, hence ")" and " (kept".
     (re.compile(r"(person\.\S+ changed from )'.*?' to '.*?'(?=;|\)|$| \(kept)"),
+     rf"\1'{REDACTED}' to '{REDACTED}'"),
+    # Several persons: the common state follows the person's own change.
+    (re.compile(r"(household changed from )'.*?' to '.*?'(?=;|\)|$| \(kept)"),
      rf"\1'{REDACTED}' to '{REDACTED}'"),
     (re.compile(r"calendar event '.*?'(?=;|$)"), f"calendar event '{REDACTED}'"),
     (re.compile(r"Away from calendar started \('.*?'(?=, until|\))"), f"Away from calendar started ('{REDACTED}'"),
@@ -172,7 +175,7 @@ def _private_ids(hass: HomeAssistant, controller: Controller) -> dict[str, str]:
         if entity and entity not in calendars:
             calendars.append(entity)
     # Every person, not only the configured ones: a group used for occupancy lists its members.
-    used = [settings.person_entity, *(room.occupancy_entity for room in controller.rooms.values())]
+    used = [*settings.person_entities, *(room.occupancy_entity for room in controller.rooms.values())]
     persons = [e for e in [*used, *hass.states.async_entity_ids("person")] if e and e.startswith("person.")]
     out = {**_numbered(calendars, "calendar"), **_numbered(list(dict.fromkeys(persons)), "person")}
     if settings.notify_service:

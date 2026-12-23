@@ -332,3 +332,23 @@ async def test_invalid_settings_are_not_saved(hass, hass_storage, hass_ws_client
         assert "season_start" in response["error"]["message"]
     assert (await call({"type": "thermoplan/get"}))["result"]["settings"] == before
     assert (await call({"type": "thermoplan/set_settings", "settings": before}))["success"]
+
+
+@pytest.mark.parametrize("persons", [["person.alex", "light.lamp"], ["person.alex", 5], "person.alex", ["person.<b>"]])
+async def test_invalid_persons_are_not_saved(hass, hass_storage, hass_ws_client, persons):
+    client = await _client(hass, hass_ws_client)
+
+    async def call(msg: dict) -> dict:
+        await client.send_json_auto_id(msg)
+        response = await client.receive_json()
+        await hass.async_block_till_done()
+        return response
+
+    before = (await call({"type": "thermoplan/get"}))["result"]["settings"]
+    bad = {**before, "person_entities": persons}
+    config = {"format": "thermoplan", "version": 1, "profiles": ["Home"], "settings": bad}
+    for msg in ({"type": "thermoplan/set_settings", "settings": bad}, {"type": "thermoplan/restore", "config": config}):
+        response = await call(msg)
+        assert response["error"]["code"] == "invalid"
+        assert "person_entities" in response["error"]["message"]
+    assert (await call({"type": "thermoplan/get"}))["result"]["settings"] == before

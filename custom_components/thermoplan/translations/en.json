@@ -177,7 +177,7 @@
     },
     "missing_person": {
       "title": "Thermoplan: person for presence rules not found",
-      "description": "The person for presence rules `{entity}` in the Thermoplan settings no longer exists (renamed or deleted). Presence rules do not switch profiles.\n\nOpen [Thermoplan](/thermoplan) and choose the new entity, or switch the feature off. This message disappears by itself once the entity exists again."
+      "description": "The person for presence rules `{entity}` in the Thermoplan settings no longer exists (renamed or deleted). Until this is fixed, presence rules cannot tell when everyone is away and do not switch to the away profile.\n\nOpen [Thermoplan](/thermoplan) and choose the new person, or deselect this one. This message disappears by itself once the entity exists again."
     },
     "missing_outdoor_sensor": {
       "title": "Thermoplan: outdoor sensor of the outdoor cutoff not found",

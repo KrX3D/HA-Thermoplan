@@ -177,7 +177,7 @@
     },
     "missing_person": {
       "title": "Thermoplan: Person für Anwesenheitsregeln nicht gefunden",
-      "description": "Die Einstellung Person für Anwesenheitsregeln `{entity}` in den Thermoplan-Einstellungen existiert nicht mehr (umbenannt oder gelöscht). Anwesenheitsregeln wechseln kein Profil.\n\nÖffne [Thermoplan](/thermoplan) und wähle die neue Entität aus oder schalte die Funktion aus. Diese Meldung verschwindet von selbst, sobald die Entität wieder existiert."
+      "description": "Die Einstellung Person für Anwesenheitsregeln `{entity}` in den Thermoplan-Einstellungen existiert nicht mehr (umbenannt oder gelöscht). Bis das behoben ist, erkennen die Anwesenheitsregeln nicht, wann alle weg sind, und wechseln nicht zum Abwesenheitsprofil.\n\nÖffne [Thermoplan](/thermoplan) und wähle die neue Person aus oder wähle diese ab. Diese Meldung verschwindet von selbst, sobald die Entität wieder existiert."
     },
     "missing_outdoor_sensor": {
       "title": "Thermoplan: Außensensor der Außentemperatur-Abschaltung nicht gefunden",

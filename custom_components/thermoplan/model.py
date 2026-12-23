@@ -14,7 +14,7 @@ from .engine.season import valid_month_day
 
 @dataclass
 class PresenceRule:
-    """Switch to ``profile`` when the person entity changes to ``state`` (home or a zone name)."""
+    """Switch to ``profile`` when the household changes to ``state`` (home, not_home or a zone name)."""
 
     state: str
     profile: str
@@ -61,7 +61,7 @@ class Settings:
     away_reset_time: str = "13:00"
     away_profile: str | None = None  # profile used while away; None = rooms off
     cutoff: CutoffSettings = field(default_factory=CutoffSettings)
-    person_entity: str | None = None
+    person_entities: list[str] = field(default_factory=list)  # together one household (engine/household.py)
     presence_rules: list[PresenceRule] = field(default_factory=list)
     notify_enabled: bool = False
     notify_service: str | None = None  # e.g. notify.mobile_app_x; None = persistent notification
@@ -133,6 +133,23 @@ def _presence_rules(raw: list[Any] | None) -> list[PresenceRule]:
     return rules
 
 
+def _person_entities(s: dict[str, Any]) -> list[Any]:
+    """The persons without duplicates; data from before 0.17 has a single ``person_entity``.
+
+    Entries are not checked here, so ``check_settings`` can reject them.
+    """
+    raw = s.get("person_entities")
+    if raw is None:
+        raw = [s["person_entity"]] if s.get("person_entity") else []
+    if not isinstance(raw, list):
+        raise TypeError(f"person_entities is not a list: {raw!r}")
+    persons: list[Any] = []
+    for entity in raw:
+        if entity not in persons:
+            persons.append(entity)
+    return persons
+
+
 def schedule_to_dict(schedule: Schedule) -> dict[str, Any]:
     return {
         "name": schedule.name,
@@ -162,7 +179,9 @@ def settings_to_dict(s: Settings) -> dict[str, Any]:
         "away_reset_time": s.away_reset_time,
         "away_profile": s.away_profile,
         "cutoff": vars(s.cutoff).copy(),
-        "person_entity": s.person_entity,
+        "person_entities": list(s.person_entities),
+        # Read by versions before 0.17 (one person only), e.g. after a downgrade.
+        "person_entity": s.person_entities[0] if s.person_entities else None,
         "presence_rules": [vars(r).copy() for r in s.presence_rules],
         "notify_enabled": s.notify_enabled,
         "notify_service": s.notify_service,
@@ -192,6 +211,9 @@ def check_settings(settings: Settings) -> None:
         time.fromisoformat(settings.away_reset_time)
     except (TypeError, ValueError) as err:
         raise ValueError(f"away_reset_time is not a time: {settings.away_reset_time!r}") from err
+    for person in settings.person_entities:
+        if not (isinstance(person, str) and re.fullmatch(r"person\.\w+", person)):
+            raise ValueError(f"person_entities has an entry that is not a person: {person!r}")
     service = settings.notify_service
     if service and not (isinstance(service, str) and re.fullmatch(r"(notify|persistent_notification)\.\w+", service)):
         raise ValueError(f"notify_service is not a notify service: {service!r}")
@@ -213,7 +235,7 @@ def settings_from_dict(s: dict[str, Any]) -> Settings:
         away_reset_time=s.get("away_reset_time", "13:00"),
         away_profile=s.get("away_profile"),
         cutoff=CutoffSettings(**_known(CutoffSettings, s.get("cutoff"))),
-        person_entity=s.get("person_entity"),
+        person_entities=_person_entities(s),
         presence_rules=_presence_rules(s.get("presence_rules")),
         notify_enabled=bool(s.get("notify_enabled", False)),
         notify_service=s.get("notify_service"),
@@ -235,7 +257,11 @@ def store_to_dict(data: StoreData) -> dict[str, Any]:
 
 
 def store_from_dict(raw: dict[str, Any]) -> StoreData:
-    settings = settings_from_dict(raw.get("settings", {}))
+    raw_settings = dict(raw.get("settings") or {})
+    if not isinstance(raw_settings.get("person_entities"), list):
+        raw_settings.pop("person_entities", None)  # never blocks the setup, see check_settings
+    settings = settings_from_dict(raw_settings)
+    settings.person_entities = [e for e in settings.person_entities if isinstance(e, str)]
     return StoreData(
         profiles=list(raw.get("profiles", [])),
         schedules={n: schedule_from_dict(v) for n, v in raw.get("schedules", {}).items()},
@@ -409,8 +435,7 @@ class EntityRef:
 def entity_references(settings: Settings, rooms: list[RoomConfig]) -> list[EntityRef]:
     """Every entity in use by the current configuration (switched-off features are skipped)."""
     refs: list[EntityRef] = []
-    if settings.person_entity:
-        refs.append(EntityRef("person", settings.person_entity))
+    refs += [EntityRef("person", person) for person in settings.person_entities]
     if settings.cutoff.enabled:
         refs += [EntityRef(k, e) for k, e in (("outdoor_sensor", settings.cutoff.outdoor_sensor),
                                                ("weather", settings.cutoff.weather_entity)) if e]
