@@ -33,6 +33,9 @@ addStrings(
     wa_notify: "Also send a notification", wa_notify_help: "Uses the notification settings below.",
     wa_battery: "Low battery", wa_battery_help: "Checks the room thermostats, the real thermostat and the radiator thermostats Better Thermostat controls: battery attributes and the battery or voltage entities of their devices. Reported after 30 minutes.",
     wa_battery_percent: "Low below (%)", wa_battery_voltage: "Low below (V)", wa_battery_voltage_help: "For devices that only report a voltage, e.g. Homematic IP with 2 x AA (3 V new).",
+    fr: "Frost protection", fr_help: "Heats a room that is switched off or set very low when it gets too cold, e.g. outside the heating season or while you are away, and warns you. It cannot switch on the boiler and does not work while Home Assistant is down.",
+    fr_min: "Minimum room temperature (°C)", fr_min_help: "5 to 15 °C. After 10 minutes below it the room is heated to 1 °C more, for at least 30 minutes. The lowest reading of the room counts. Not while a window is open, and a thermostat you switched off yourself during an active schedule stays off; you only get the warning.",
+    fr_notify: "Also send a notification", fr_notify_help: "One per cold spell. Uses the notification settings below.", fr_notify_off: "Notifications are switched off below, so you will only see the warning in Home Assistant.",
     bo: "Boost button", bo_help: "The Boost button next to each room on the Overview raises that room by this much for this long. Switch off to hide the buttons.",
     bo_offset: "Raise by (°C)", bo_minutes: "For (min)", bo_fallback: "If the schedule says off, base on (°C)", bo_fallback_help: "Used when a room is switched off by its schedule at the moment you boost it.",
     pd: "Delay when leaving", pd_help: "Wait before switching profile when the person, or the last of several, leaves (not when arriving home). If the state changes back within the delay, nothing happens. Avoids switching on short GPS drop-outs.",
@@ -90,6 +93,9 @@ addStrings(
     wa_notify: "Zusätzlich benachrichtigen", wa_notify_help: "Verwendet die Benachrichtigungseinstellungen weiter unten.",
     wa_battery: "Batterie schwach", wa_battery_help: "Prüft die Raumthermostate, das echte Thermostat und die Heizkörperthermostate, die Better Thermostat steuert: Batterie-Attribute und die Batterie- oder Spannungs-Entitäten ihrer Geräte. Gemeldet nach 30 Minuten.",
     wa_battery_percent: "Schwach unter (%)", wa_battery_voltage: "Schwach unter (V)", wa_battery_voltage_help: "Für Geräte, die nur eine Spannung melden, z. B. Homematic IP mit 2 x AA (neu 3 V).",
+    fr: "Frostschutz", fr_help: "Heizt einen Raum, der ausgeschaltet oder sehr niedrig eingestellt ist, wenn er zu kalt wird, z. B. außerhalb der Heizperiode oder bei Abwesenheit, und warnt dich. Der Heizkessel kann damit nicht eingeschaltet werden, und ohne laufendes Home Assistant funktioniert es nicht.",
+    fr_min: "Mindesttemperatur im Raum (°C)", fr_min_help: "5 bis 15 °C. Nach 10 Minuten darunter wird der Raum auf 1 °C mehr geheizt, mindestens 30 Minuten lang. Es zählt der niedrigste Messwert des Raums. Nicht bei offenem Fenster, und ein Thermostat, das du während eines aktiven Zeitplans selbst ausgeschaltet hast, bleibt aus; dann kommt nur die Warnung.",
+    fr_notify: "Auch benachrichtigen", fr_notify_help: "Einmal pro Kälteperiode. Nutzt die Benachrichtigungs-Einstellungen unten.", fr_notify_off: "Benachrichtigungen sind unten ausgeschaltet, die Warnung siehst du daher nur in Home Assistant.",
     bo: "Boost-Knopf", bo_help: "Der Boost-Knopf neben jedem Raum in der Übersicht hebt den Raum um diesen Wert für diese Dauer an. Ausschalten blendet die Knöpfe aus.",
     bo_offset: "Anheben um (°C)", bo_minutes: "Für (Min.)", bo_fallback: "Wenn der Zeitplan aus sagt, ausgehen von (°C)", bo_fallback_help: "Wird verwendet, wenn ein Raum durch den Zeitplan gerade aus ist, während du boostest.",
     pd: "Verzögerung beim Verlassen", pd_help: "Vor dem Profilwechsel warten, wenn die Person oder die letzte von mehreren weggeht (nicht beim Heimkommen). Wechselt der Zustand innerhalb der Zeit zurück, passiert nichts. Verhindert Wechsel durch kurze GPS-Aussetzer.",
@@ -330,6 +336,7 @@ const FEATURE_DEFAULTS = {
   free_calendar: { enabled: false, entity: null, match: "Frei" }, free_day: { weekday: 6 },
   calendar_away: { enabled: false, entity: null, match: "Urlaub" }, forecast: { enabled: false, entity: null, max_temp: 18 },
   boost: { enabled: true, offset: 2, minutes: 60, fallback: 20 },
+  frost: { enabled: false, min_temp: 10, notify: true },
   log: { days: 7 },
   warnings: { enabled: true, notify: false, unreachable_hours: 3, unavailable_minutes: 30, mismatch: 2, battery: false, battery_percent: 20, battery_voltage: 2.4 },
 };
@@ -430,6 +437,14 @@ export function renderSettings({ state, T, call, getHass, render }) {
     fieldRow(T("fc_entity"), null, entitySelect(hass, "weather.", fore.entity, (v) => { fore.entity = v; })),
     fieldRow(T("fc_max"), null, h("input", { type: "number", step: 0.5, value: fore.max_temp, onchange: (ev) => { fore.max_temp = Number(ev.target.value); } })));
 
+  const fr = F("frost");
+  const frostCard = featureCard(T("fr"), T("fr_help"), !!fr.enabled, (v) => { fr.enabled = v; render(); },
+    fieldRow(T("fr_min"), T("fr_min_help"), h("input", { type: "number", min: 5, max: 15, step: 0.5, value: fr.min_temp, onchange: (ev) => {
+      fr.min_temp = Math.min(15, Math.max(5, Number(ev.target.value) || 10));
+      ev.target.value = fr.min_temp;
+    } })),
+    fieldRow(T("fr_notify"), fr.notify && !s.notify_enabled ? T("fr_notify_off") : T("fr_notify_help"), toggle(!!fr.notify, (v) => { fr.notify = v; render(); })));
+
   const bo = F("boost");
   const boostCard = featureCard(T("bo"), T("bo_help"), !!bo.enabled, (v) => { bo.enabled = v; render(); },
     fieldRow(T("bo_offset"), null, h("input", { type: "number", step: 0.5, value: bo.offset, onchange: (ev) => { bo.offset = Number(ev.target.value); } })),
@@ -462,7 +477,7 @@ export function renderSettings({ state, T, call, getHass, render }) {
     if (!state.error) { state.settingsDraft = null; render(); }
   });
 
-  return h("div", {}, seasonCard, awayCard, presenceCard, delayCard, freeCard, calAwayCard, cutoffCard, forecastCard, boostCard, warnCard, notifyCard, logCard, saveBarEl);
+  return h("div", {}, seasonCard, awayCard, presenceCard, delayCard, freeCard, calAwayCard, cutoffCard, forecastCard, frostCard, boostCard, warnCard, notifyCard, logCard, saveBarEl);
 }
 
 export function renderImport({ state, T, getHass, load, render }) {

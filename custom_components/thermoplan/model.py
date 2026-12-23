@@ -35,6 +35,8 @@ class CutoffSettings:
     threshold: float | None = None  # fixed outdoor temperature; None = use the room target
 
 
+FROST_RANGE = (5.0, 15.0)  # °C allowed as the frost protection minimum
+
 # Optional global features. Each has its own "enabled" switch; the configured entity stays when it is off.
 FEATURE_DEFAULTS: dict[str, dict[str, Any]] = {
     "presence_delay": {"enabled": False, "minutes": 10},
@@ -47,6 +49,8 @@ FEATURE_DEFAULTS: dict[str, dict[str, Any]] = {
     "learning": {"enabled": False, "preheat": True, "coast": True, "max_lead": 120, "coast_margin": 0.3, "min_samples": 3, "coast_min_block": 45},
     "warnings": {"enabled": True, "notify": False, "unreachable_hours": 3, "unavailable_minutes": 30, "mismatch": 2.0,
                  "battery": False, "battery_percent": 20, "battery_voltage": 2.4},
+    # heats rooms that are off (or set lower) when they get too cold; checked in check_settings
+    "frost": {"enabled": False, "min_temp": 10.0, "notify": True},
     "log": {"days": 7},  # how many days the Log tab keeps (1 to 30), kept across restarts
     "boost": {"enabled": True, "offset": 2.0, "minutes": 60, "fallback": 20.0},  # one-tap boost on the Overview
 }
@@ -226,6 +230,9 @@ def check_settings(settings: Settings) -> None:
         for key, default in defaults.items():
             if not _fits(values[key], default):
                 raise ValueError(f"{group}.{key} has an invalid value: {values[key]!r}")
+    low, high = FROST_RANGE
+    if not low <= (value := settings.feature("frost")["min_temp"]) <= high:
+        raise ValueError(f"frost.min_temp is not between {low:g} and {high:g}: {value!r}")
 
 
 def settings_from_dict(s: dict[str, Any]) -> Settings:

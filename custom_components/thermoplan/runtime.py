@@ -12,6 +12,7 @@ from homeassistant.util import dt as dt_util
 from .engine import learning as learn
 from .engine.cutoff import OutdoorCutoff
 from .engine.decision import Decision
+from .engine.frost import FrostGuard
 from .engine.override import Override
 
 # Every controller module logs under the controller's name, so existing logger settings keep working.
@@ -107,6 +108,8 @@ class RoomRuntime:
     fan_unavail_since: datetime | None = None
     fan_noted: set = field(default_factory=set)  # (entity, setting) the fan cannot follow, logged once
     fan_error: str | None = None  # last service error, logged once
+    frost: FrostGuard = field(default_factory=FrostGuard)
+    frost_blind_since: datetime | None = None  # frost protection has no reading of the room since
 
 
 

@@ -210,6 +210,12 @@
   },
   "exceptions": {
     "warning_unavailable": { "message": "{room}: the thermostat has been unavailable for {minutes} min" },
+    "warning_frost": { "message": "{room}: only {current} °C, frost protection (minimum {minimum} °C) is active. Heating to {target} °C" },
+    "warning_frost_window": { "message": "{room}: only {current} °C (frost protection minimum {minimum} °C), but not heated because a window is open" },
+    "warning_frost_off": { "message": "{room}: only {current} °C (frost protection minimum {minimum} °C), but not heated because the thermostat was not switched off by Thermoplan. Switch it on, or reset the manual change" },
+    "warning_frost_unavailable": { "message": "{room}: only {current} °C (frost protection minimum {minimum} °C), but not heated because the thermostat is unavailable" },
+    "warning_frost_past": { "message": "{room}: the frost protection minimum of {minimum} °C was not kept, last at {time}" },
+    "warning_frost_blind": { "message": "{room}: no temperature reading for {minutes} min, frost protection does not work" },
     "warning_fan_unavailable": { "message": "{room}: the fan {entity} has been unavailable for {minutes} min" },
     "warning_real_unavailable": { "message": "{room}: the real thermostat {entity} has been unavailable for {minutes} min" },
     "warning_unreachable": { "message": "{room}: {current} °C, the target of {target} °C has not been reached for {hours} h" },

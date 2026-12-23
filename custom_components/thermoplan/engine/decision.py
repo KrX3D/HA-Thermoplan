@@ -19,6 +19,7 @@ class Reason(StrEnum):
     SCHEDULE_OFF = "schedule_off"
     SCHEDULE = "schedule"
     DEFAULT = "default"
+    FROST = "frost"  # set by frost protection after ``decide``
 
 
 @dataclass(frozen=True)
