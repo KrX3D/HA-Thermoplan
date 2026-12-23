@@ -40,6 +40,7 @@ const STRINGS = {
     away_reason: "Away",
     outdoor_cutoff: "Outdoor cutoff",
     schedule_off: "Schedule: off",
+    frost: "Frost protection",
     schedule: "Schedule",
     default: "Default",
   },
@@ -80,6 +81,7 @@ const STRINGS = {
     away_reason: "Abwesend",
     outdoor_cutoff: "Außentemperatur",
     schedule_off: "Zeitplan: aus",
+    frost: "Frostschutz",
     schedule: "Zeitplan",
     default: "Standard",
   },
@@ -415,7 +417,7 @@ function roomView(hass, room) {
     pill = h("span", { class: "pill hold" },
       `${tr(hass, "hold")} ${attrs.hold_text || ""} ${tr(hass, "until")} ${new Date(attrs.hold_until).toLocaleTimeString(hass.language, { hour: "2-digit", minute: "2-digit" })}`);
   } else {
-    pill = h("span", { class: "pill" + (reason === "override" ? " warn" : reason === "schedule" || reason === "default" ? " ok" : "") },
+    pill = h("span", { class: "pill" + (reason === "override" || reason === "frost" ? " warn" : reason === "schedule" || reason === "default" ? " ok" : "") },
       reason ? tr(hass, reason === "away" ? "away_reason" : reason) : "");
   }
   const status = [pill];

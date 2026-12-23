@@ -17,7 +17,7 @@ addStrings(
     hist_no_rooms: "No rooms yet.", tip_status: "Status",
     stat_title: "Heating time per day", stat_total: "Total", stat_avg: "per day on average", stat_h: "h", stat_none: "No heating recorded in this period.",
     r_schedule: "Schedule", r_default: "Default", r_override: "Manual change", r_window: "Window open", r_outside_season: "Outside season",
-    r_away: "Away", r_outdoor_cutoff: "Outdoor cutoff", r_schedule_off: "Schedule: off",
+    r_away: "Away", r_outdoor_cutoff: "Outdoor cutoff", r_schedule_off: "Schedule: off", r_frost: "Frost protection",
   },
   {
     tab_history: "Verlauf", hist_title: "Temperaturverlauf",
@@ -30,7 +30,7 @@ addStrings(
     hist_no_rooms: "Noch keine Räume.", tip_status: "Status",
     stat_title: "Heizzeit pro Tag", stat_total: "Gesamt", stat_avg: "pro Tag im Schnitt", stat_h: "Std.", stat_none: "In diesem Zeitraum wurde nicht geheizt.",
     r_schedule: "Zeitplan", r_default: "Standard", r_override: "Manuelle Änderung", r_window: "Fenster offen", r_outside_season: "Außerhalb der Heizperiode",
-    r_away: "Abwesend", r_outdoor_cutoff: "Außentemperatur", r_schedule_off: "Zeitplan: aus",
+    r_away: "Abwesend", r_outdoor_cutoff: "Außentemperatur", r_schedule_off: "Zeitplan: aus", r_frost: "Frostschutz",
   },
 );
 

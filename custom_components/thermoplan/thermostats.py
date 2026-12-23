@@ -177,7 +177,10 @@ class ThermostatMixin:
             manual = True  # turned on while we had it off
         else:
             manual = is_manual_change(rt.last_sent, temp, DEFAULT_TOLERANCE)
-        if manual and rt.decision is not None and rt.decision.reason is Reason.HOLD:
+        if manual and rt.decision is not None and (
+            rt.decision.reason is Reason.HOLD
+            or (rt.decision.reason is Reason.FROST and self._hold_for(room.id) is not None)  # frost raised a low hold
+        ):
             self.log(f"Manual change detected ({temp:g} °C on the thermostat); hold cancelled for this room", room.name)
             self.hass.async_create_task(self.async_cancel_holds([room.id]))
             return

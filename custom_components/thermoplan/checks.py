@@ -251,7 +251,8 @@ class WarningsMixin:
     async def _check_warnings(self, now: datetime) -> None:
         """Raise and clear warnings: thermostat unavailable, room not reaching its target, real device not following, low battery."""
         cfg = self.data.settings.feature("warnings")
-        if not cfg["enabled"]:
+        frost = self.data.settings.feature("frost")
+        if not cfg["enabled"] and not frost["enabled"]:
             self.warnings, self.warnings_logged = {}, {}
             return
         # templates are loaded first: from here to the swap below nothing awaits, so evaluations
@@ -259,7 +260,8 @@ class WarningsMixin:
         language, local, english = await self.async_message_sets()
         # warning id -> message key, placeholders, numbers and optional hints (message key, numbers) joined into {cause}
         found: dict[str, tuple] = {}
-        for room in self.rooms.values():
+        self._frost_warnings(now, found)
+        for room in self.rooms.values() if cfg["enabled"] else ():
             rt = self.runtime[room.id]
             # low batteries; held for BATTERY_HOLD so a short dip (e.g. while the motor runs) is not reported
             low = (
@@ -363,9 +365,9 @@ class WarningsMixin:
         raised = [key for key in active if key not in previous]
         for key in raised:
             self.log(f"Warning: {logged[key]}", level=logging.WARNING, kind="warning")
-        if cfg["notify"]:
-            for text in (active[key] for key in raised):
-                await self.async_notify("Thermoplan", text)
+        for key in raised:
+            if (frost if ":frost" in key else cfg)["notify"]:
+                await self.async_notify("Thermoplan", active[key])
 
     def _check_missing(self, now: datetime) -> None:
         """A Repairs issue for every configured entity that no longer exists (renamed or deleted).

@@ -107,6 +107,14 @@ def _room(controller: Controller, room_id: str, now: datetime) -> dict[str, Any]
             "mismatch_since": _iso(rt.mismatch_since),
             "bt_no_effect_since": _iso(rt.bt_no_effect_since),
             "heating": rt.stat_heating,
+            "frost": {
+                "active": rt.frost.active,
+                "reading": rt.frost.reading,
+                "below_since": _iso(rt.frost.below_since),
+                "heating_since": _iso(rt.frost.heating_since),
+                "last_cold": _iso(rt.frost.last_cold),
+                "no_reading_since": _iso(rt.frost_blind_since),
+            },
             "fan": None if room.fan is None else {
                 "entity": room.fan,
                 "state": rt.fan_state,

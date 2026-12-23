@@ -210,6 +210,12 @@
   },
   "exceptions": {
     "warning_unavailable": { "message": "{room}: Das Thermostat ist seit {minutes} min nicht erreichbar" },
+    "warning_frost": { "message": "{room}: nur {current} °C, der Frostschutz (Minimum {minimum} °C) ist aktiv. Es wird auf {target} °C geheizt" },
+    "warning_frost_window": { "message": "{room}: nur {current} °C (Frostschutz-Minimum {minimum} °C), es wird aber nicht geheizt, weil ein Fenster offen ist" },
+    "warning_frost_off": { "message": "{room}: nur {current} °C (Frostschutz-Minimum {minimum} °C), es wird aber nicht geheizt, weil das Thermostat nicht von Thermoplan ausgeschaltet wurde. Schalte es ein oder setze die manuelle Änderung zurück" },
+    "warning_frost_unavailable": { "message": "{room}: nur {current} °C (Frostschutz-Minimum {minimum} °C), es wird aber nicht geheizt, weil das Thermostat nicht erreichbar ist" },
+    "warning_frost_past": { "message": "{room}: Das Frostschutz-Minimum von {minimum} °C wurde unterschritten, zuletzt um {time}" },
+    "warning_frost_blind": { "message": "{room}: Seit {minutes} min keine Temperaturmessung, der Frostschutz funktioniert nicht" },
     "warning_fan_unavailable": { "message": "{room}: Der Ventilator {entity} ist seit {minutes} min nicht erreichbar" },
     "warning_real_unavailable": { "message": "{room}: Das echte Thermostat {entity} ist seit {minutes} min nicht erreichbar" },
     "warning_unreachable": { "message": "{room}: {current} °C, die Solltemperatur von {target} °C wird seit {hours} h nicht erreicht" },

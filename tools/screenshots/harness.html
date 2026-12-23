@@ -82,7 +82,7 @@ for (const [i, r] of data.rooms.entries()) {
 data.rooms[1].extra_climates = ["climate.office"]; data.rooms[0].temp_sensor_enabled = true; data.rooms[0].temp_sensor = "sensor.living_temperature";
 data.rooms[0].limits_enabled = true; data.rooms[0].max_temp = 24;
 data.settings.notify_enabled = true; data.settings.notify_service = null;
-data.settings.features = { presence_delay: { enabled: true, minutes: 10 }, workday: { enabled: true, entity: "binary_sensor.arbeitstag" }, holiday: { enabled: false, entity: "binary_sensor.feiertag" }, free_calendar: { enabled: true, entity: "calendar.kalender", match: "Frei" }, free_day: { weekday: 6 }, calendar_away: { enabled: true, entity: "calendar.kalender", match: "Urlaub" }, forecast: { enabled: false, entity: "weather.home", max_temp: 18 } };
+data.settings.features = { frost: { enabled: true, min_temp: 10, notify: true }, presence_delay: { enabled: true, minutes: 10 }, workday: { enabled: true, entity: "binary_sensor.arbeitstag" }, holiday: { enabled: false, entity: "binary_sensor.feiertag" }, free_calendar: { enabled: true, entity: "calendar.kalender", match: "Frei" }, free_day: { weekday: 6 }, calendar_away: { enabled: true, entity: "calendar.kalender", match: "Urlaub" }, forecast: { enabled: false, entity: "weather.home", max_temp: 18 } };
 data.rooms[4].window_sensors = ["binary_sensor.office_window"];
 
 const log = [

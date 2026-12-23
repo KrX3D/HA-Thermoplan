@@ -45,6 +45,7 @@ from .schedy_import import ImportResult
 from .store import LogStore, ThermoplanStore
 from .checks import WarningsMixin
 from .fans import FanMixin
+from .frost import FrostMixin
 from .features import GlobalFeaturesMixin
 from .heating import HeatingStatsMixin
 from .learner import LearningMixin
@@ -83,6 +84,7 @@ REASON_TEXT = {
     Reason.HOLD: "hold",
     Reason.SCHEDULE_OFF: "the schedule says off",
     Reason.SCHEDULE: "schedule",
+    Reason.FROST: "frost protection",
     Reason.DEFAULT: "no block is active, using the schedule's default",
 }
 
@@ -94,6 +96,7 @@ class Controller(
     ThermostatMixin,
     HeatingStatsMixin,
     GlobalFeaturesMixin,
+    FrostMixin,
     FanMixin,
 ):
     """Owns the data and drives all rooms."""
@@ -876,6 +879,7 @@ class Controller(
             schedule_target=resolved.target,
             from_block=resolved.from_block,
         )
+        decision = self._protect_from_frost(room, rt, now, decision)
         rt.decision = decision
         rt.current_event = None
         key = (str(decision.reason), decision.target, decision.hold)
@@ -893,6 +897,8 @@ class Controller(
                 why = f"hold until {hold.until:%H:%M}"
             if decision.reason is Reason.FORECAST:
                 why += f": today's maximum {self.forecast_max:g} °C"
+            if decision.reason is Reason.FROST:
+                why += f": the room is at {rt.frost.reading:g} °C, minimum {settings.feature('frost')['min_temp']:g} °C"
             if self.free_day and decision.reason in (Reason.SCHEDULE, Reason.DEFAULT, Reason.SCHEDULE_OFF):
                 detail += "; free day"
             if decision.reason is Reason.OUTDOOR_CUTOFF:
