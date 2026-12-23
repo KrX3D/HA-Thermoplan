@@ -426,6 +426,9 @@ async def test_hold_rejects_values_outside_safe_and_device_range(hass, hass_stor
         ({"temperature": 26}, "temperature_out_of_range"),  # above the thermostat's max_temp
         ({"temperature": 4.5}, "temperature_out_of_range"),  # below the thermostat's min_temp
         ({"offset": 15}, "offset_out_of_range"),
+        ({"offset": "nan"}, "offset_out_of_range"),  # e.g. from a template; compares false with every limit
+        ({"offset": "inf"}, "offset_out_of_range"),
+        ({"temperature": "nan"}, "temperature_out_of_range"),
     ):
         with pytest.raises(ServiceValidationError) as err:
             await hass.services.async_call(DOMAIN, "hold", {**data, "minutes": 10}, blocking=True)
@@ -950,6 +953,24 @@ async def test_loads_store_with_unknown_keys_and_older_minor_version(hass, hass_
     assert controller.data.settings.presence_rules[0].profile == "Home"
 
 
+async def test_unreadable_stored_holds_are_skipped(hass, hass_storage, caplog):
+    """A hold saved with a NaN value is null in the file; it must not block the setup."""
+    from datetime import timedelta
+
+    from custom_components.thermoplan.controller import local_now
+
+    hass.states.async_set(ROOM, "heat", {"temperature": 15})
+    async_mock_service(hass, "climate", "set_temperature")
+    span = {"started": local_now().isoformat(), "until": (local_now() + timedelta(hours=1)).isoformat()}
+    good = {"rooms": None, "mode": "fixed", "value": 22.0, **span}
+    store = _store()
+    store["data"]["state"]["holds"] = [{**good, "value": None}, "broken", {"mode": "fixed"}, good]
+    entry = await _setup(hass, hass_storage, store=store)
+    assert entry.state.name == "LOADED"
+    assert [h.value for h in entry.runtime_data.holds] == [22.0]
+    assert caplog.text.count("Skipped an unreadable stored hold") == 3
+
+
 async def test_diagnostics(hass, hass_storage):
     import json
 
@@ -1019,6 +1040,53 @@ async def test_diagnostics_hides_person_zone_and_calendar_text(hass, hass_storag
     assert "Presence: person.**REDACTED** changed from" in text
     # profile names in the same line stay readable
     assert "Profile changed from 'Away' to 'Home' (presence rule: person.**REDACTED** changed from" in text
+
+
+async def _diagnostics_without_persons(hass, entry) -> dict:
+    import json
+
+    from homeassistant.helpers.json import JSONEncoder
+
+    from custom_components.thermoplan.diagnostics import async_get_config_entry_diagnostics
+
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    text = json.dumps(diag, cls=JSONEncoder)
+    for secret in ("alex", "Alex", "person.sam", "Sam Smith", "52.5", "13.4", "uid123"):
+        assert secret not in text, secret
+    return diag
+
+
+def _set_persons(hass) -> None:
+    private = {"latitude": 52.5, "longitude": 13.4, "user_id": "uid123"}
+    hass.states.async_set("person.alex", "Work Alex", {"friendly_name": "Alex Smith", **private})
+    hass.states.async_set("person.sam", "home", {"friendly_name": "Sam Smith", **private})
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_diagnostics_hides_person_used_for_occupancy(hass, hass_storage, enabled):
+    hass.states.async_set(ROOM, "heat", {"temperature": 15})
+    _set_persons(hass)
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    entry = await _setup(
+        hass, hass_storage, {"occupancy_enabled": enabled, "occupancy_entity": "person.alex"},
+        _store(person_entity="person.sam"),
+    )
+    diag = await _diagnostics_without_persons(hass, entry)
+    # the two persons stay apart
+    assert diag["entities"]["person.**REDACTED**_1"]["kind"] == "person"
+    assert diag["rooms"][0]["config"]["occupancy_entity"] == "person.**REDACTED**_2"
+    assert ("person.**REDACTED**_2" in diag["entities"]) is enabled
+
+
+async def test_diagnostics_hides_members_of_an_occupancy_group(hass, hass_storage):
+    hass.states.async_set(ROOM, "heat", {"temperature": 15})
+    _set_persons(hass)
+    hass.states.async_set("group.family", "home", {"entity_id": ["person.alex", "person.sam"]})
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    entry = await _setup(hass, hass_storage, {"occupancy_enabled": True, "occupancy_entity": "group.family"})
+    diag = await _diagnostics_without_persons(hass, entry)
+    members = diag["entities"]["group.family"]["attributes"]["entity_id"]
+    assert sorted(members) == ["person.**REDACTED**_1", "person.**REDACTED**_2"]
 
 
 async def test_real_thermostat_unavailable_is_logged_and_warned(hass, hass_storage):
