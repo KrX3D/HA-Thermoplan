@@ -199,8 +199,8 @@ class Controller(
         for raw in self.data.state.holds:
             try:
                 self.holds.append(Hold.from_dict(raw))
-            except (KeyError, ValueError):
-                continue
+            except (AttributeError, KeyError, TypeError, ValueError) as err:
+                self.log(f"Skipped an unreadable stored hold: {type(err).__name__}: {err}", level=logging.WARNING)
 
     @callback
     def async_start(self) -> None:
@@ -319,7 +319,7 @@ class Controller(
     def check_hold(self, room_ids: list[str] | None, mode: str, value: float) -> None:
         """Raise ServiceValidationError when a hold value is outside the safe or the thermostats' range."""
         if mode == "offset":
-            if abs(value) > HOLD_MAX_OFFSET:
+            if not abs(value) <= HOLD_MAX_OFFSET:  # written this way round so that NaN is rejected too
                 raise ServiceValidationError(
                     translation_domain=DOMAIN, translation_key="offset_out_of_range",
                     translation_placeholders={"value": f"{value:g}", "max": f"{HOLD_MAX_OFFSET:g}"},

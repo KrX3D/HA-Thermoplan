@@ -133,15 +133,13 @@ def _entity_states(hass: HomeAssistant, controller: Controller) -> dict[str, Any
         state = hass.states.get(ref.entity)
         value = None if state is None else state.state
         attributes = None if state is None else dict(state.attributes)
-        key = ref.entity
-        if ref.kind == "person":
-            key = f"person.{REDACTED}"
+        if ref.entity.startswith("person."):  # also a room's occupancy entity
             if value not in PLAIN_STATES:
                 value = REDACTED  # a zone name
             attributes = async_redact_data(attributes, PERSON_ATTR_REDACT)
         elif ref.entity.startswith("calendar."):
             attributes = async_redact_data(attributes, CALENDAR_ATTR_REDACT)
-        out[key] = {
+        out[ref.entity] = {
             "kind": ref.kind,
             "room": ref.room_name,
             "state": value,
@@ -151,27 +149,32 @@ def _entity_states(hass: HomeAssistant, controller: Controller) -> dict[str, Any
     return out
 
 
-def _redact_text(text: str, controller: Controller) -> str:
-    person = controller.data.settings.person_entity
-    if person:
-        text = text.replace(person, f"person.{REDACTED}")
+def _redact_text(text: str) -> str:
     for pattern, replacement in _LOG_PATTERNS:
         text = pattern.sub(replacement, text)
     return text
 
 
-def _private_ids(controller: Controller) -> dict[str, str]:
-    """Calendar entities and the notify service are often named after an e-mail address or a phone."""
+def _numbered(entities: list[str], domain: str) -> dict[str, str]:
+    """Stand-ins for the ids; numbered when there are several, so a report still tells them apart."""
+    return {
+        entity: f"{domain}.{REDACTED}" if len(entities) == 1 else f"{domain}.{REDACTED}_{n}"
+        for n, entity in enumerate(entities, 1)
+    }
+
+
+def _private_ids(hass: HomeAssistant, controller: Controller) -> dict[str, str]:
+    """Ids that name somebody: persons, calendars (often an e-mail address) and the notify service (a phone)."""
     settings = controller.data.settings
     calendars: list[str] = []
     for name in ("free_calendar", "calendar_away"):
         entity = settings.feature(name).get("entity")
         if entity and entity not in calendars:
             calendars.append(entity)
-    out = {
-        entity: f"calendar.{REDACTED}" if len(calendars) == 1 else f"calendar.{REDACTED}_{n}"
-        for n, entity in enumerate(calendars, 1)
-    }
+    # Every person, not only the configured ones: a group used for occupancy lists its members.
+    used = [settings.person_entity, *(room.occupancy_entity for room in controller.rooms.values())]
+    persons = [e for e in [*used, *hass.states.async_entity_ids("person")] if e and e.startswith("person.")]
+    out = {**_numbered(calendars, "calendar"), **_numbered(list(dict.fromkeys(persons)), "person")}
     if settings.notify_service:
         out[settings.notify_service] = f"notify.{REDACTED}"
     return out
@@ -196,7 +199,7 @@ def _log(controller: Controller) -> list[dict[str, Any]]:
         event = dict(event)
         for key in ("message", "detail"):
             if isinstance(event.get(key), str):
-                event[key] = _redact_text(event[key], controller)
+                event[key] = _redact_text(event[key])
         out.append(event)
     return out
 
@@ -232,4 +235,4 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
         "rooms": [_room(controller, room_id, now) for room_id in controller.rooms],
         "entities": _entity_states(hass, controller),
         "log": _log(controller),
-    }, _private_ids(controller))
+    }, _private_ids(hass, controller))
