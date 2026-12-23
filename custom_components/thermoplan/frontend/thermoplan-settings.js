@@ -1,6 +1,8 @@
 // Settings and Schedy import tabs.
 import { addStrings, h, errText } from "./thermoplan-common.js";
 import { seasonPicker } from "./thermoplan-season.js";
+import { entityOptions } from "./thermoplan-entity-logic.js";
+import { householdStates } from "./thermoplan-presence-logic.js";
 
 addStrings(
   {
@@ -10,9 +12,12 @@ addStrings(
     away_reset: "Heating resumes at", away_reset_help: "Time of day on the return date.",
     away_profile: "Profile while away", away_profile_help: "e.g. a basic-warmth profile. \"All off\" switches every room off.",
     away_profile_none: "All off",
-    presence: "Presence", presence_help: "Switch profile when the person's state changes. Leave the person empty to disable. Optionally limit a rule to a change from a certain state and wait some minutes first: \"from work, to away, after 90 min\" starts pre-warming shortly before you arrive. If you arrive earlier, the home rule applies at once.",
+    presence: "Presence", presence_help: "Switch profile when the state of the chosen people changes. Choose nobody to disable. Several people count together: the first one home, the last one gone. Optionally limit a rule to a change from a certain state and wait some minutes first: \"from work, to away, after 90 min\" starts pre-warming shortly before you arrive. If you arrive earlier, the home rule applies at once. With several people this only starts when everyone was at work.",
     rule_from: "from", rule_to: "to", rule_any: "any state", rule_after: "after (min)",
-    person: "Person", when_state: "State", switch_to: "Profile", add_rule: "Add rule",
+    persons: "People", persons_help: "While nobody is home and somebody's location is unknown, the profile stays as it is. Do not choose people without a working tracker.",
+    household_home: "Someone home", household_not_home: "Everyone away", household_everyone: "Everyone",
+    entity_search: "Search by name or entity ID", entity_none_found: "Nothing found.",
+    when_state: "State", switch_to: "Profile", add_rule: "Add rule",
     cutoff: "Outdoor cutoff", cutoff_help: "Switch heating off when it is warm outside. Rooms can use these settings or their own.",
     cutoff_enabled: "Enabled", outdoor_sensor: "Outdoor temperature sensor",
     outdoor_sensor_help: "Used first. Only temperature sensors are listed.",
@@ -30,7 +35,7 @@ addStrings(
     wa_battery_percent: "Low below (%)", wa_battery_voltage: "Low below (V)", wa_battery_voltage_help: "For devices that only report a voltage, e.g. Homematic IP with 2 x AA (3 V new).",
     bo: "Boost button", bo_help: "The Boost button next to each room on the Overview raises that room by this much for this long. Switch off to hide the buttons.",
     bo_offset: "Raise by (°C)", bo_minutes: "For (min)", bo_fallback: "If the schedule says off, base on (°C)", bo_fallback_help: "Used when a room is switched off by its schedule at the moment you boost it.",
-    pd: "Delay when leaving", pd_help: "Wait before switching profile when the person leaves (not when arriving home). If the state changes back within the delay, nothing happens. Avoids switching on short GPS drop-outs.",
+    pd: "Delay when leaving", pd_help: "Wait before switching profile when the person, or the last of several, leaves (not when arriving home). If the state changes back within the delay, nothing happens. Avoids switching on short GPS drop-outs.",
     pd_minutes: "Wait (min)",
     fd: "Free days", fd_help: "Holidays and days off use the blocks of another weekday (default Sunday) instead of their own. Each source has its own switch; switching it off keeps the entity.",
     fd_workday: "Workday sensor", fd_workday_help: "The Workday integration. Off on a normal working weekday means a holiday; weekends are not affected.",
@@ -64,9 +69,12 @@ addStrings(
     away_reset: "Heizen startet wieder um", away_reset_help: "Uhrzeit am Rückkehrtag.",
     away_profile: "Profil bei Abwesenheit", away_profile_help: "z. B. ein Grundwärme-Profil. \"Alles aus\" schaltet jeden Raum aus.",
     away_profile_none: "Alles aus",
-    presence: "Anwesenheit", presence_help: "Profil wechseln, wenn sich der Zustand der Person ändert. Person leer lassen zum Deaktivieren. Eine Regel kann auf einen Wechsel von einem bestimmten Zustand beschränkt werden und erst nach einigen Minuten greifen: \"von Arbeit, nach unterwegs, nach 90 Min.\" startet das Vorheizen kurz vor deiner Ankunft. Kommst du früher an, gilt die Zuhause-Regel sofort.",
+    presence: "Anwesenheit", presence_help: "Profil wechseln, wenn sich der Zustand der ausgewählten Personen ändert. Niemanden auswählen zum Deaktivieren. Mehrere Personen zählen gemeinsam: der Erste zu Hause, der Letzte weg. Eine Regel kann auf einen Wechsel von einem bestimmten Zustand beschränkt werden und erst nach einigen Minuten greifen: \"von Arbeit, nach unterwegs, nach 90 Min.\" startet das Vorheizen kurz vor deiner Ankunft. Kommst du früher an, gilt die Zuhause-Regel sofort. Bei mehreren Personen startet das nur, wenn alle bei der Arbeit waren.",
     rule_from: "von", rule_to: "nach", rule_any: "beliebiger Zustand", rule_after: "nach (Min.)",
-    person: "Person", when_state: "Zustand", switch_to: "Profil", add_rule: "Regel hinzufügen",
+    persons: "Personen", persons_help: "Solange niemand zu Hause ist und der Standort einer Person unbekannt ist, bleibt das Profil unverändert. Personen ohne funktionierenden Tracker nicht auswählen.",
+    household_home: "Jemand zu Hause", household_not_home: "Alle weg", household_everyone: "Alle",
+    entity_search: "Nach Name oder Entitäts-ID suchen", entity_none_found: "Nichts gefunden.",
+    when_state: "Zustand", switch_to: "Profil", add_rule: "Regel hinzufügen",
     cutoff: "Außentemperatur-Abschaltung", cutoff_help: "Heizung ausschalten, wenn es draußen warm ist. Räume können diese oder eigene Einstellungen nutzen.",
     cutoff_enabled: "Aktiv", outdoor_sensor: "Außentemperatursensor",
     outdoor_sensor_help: "Wird zuerst verwendet. Es werden nur Temperatursensoren angezeigt.",
@@ -84,7 +92,7 @@ addStrings(
     wa_battery_percent: "Schwach unter (%)", wa_battery_voltage: "Schwach unter (V)", wa_battery_voltage_help: "Für Geräte, die nur eine Spannung melden, z. B. Homematic IP mit 2 x AA (neu 3 V).",
     bo: "Boost-Knopf", bo_help: "Der Boost-Knopf neben jedem Raum in der Übersicht hebt den Raum um diesen Wert für diese Dauer an. Ausschalten blendet die Knöpfe aus.",
     bo_offset: "Anheben um (°C)", bo_minutes: "Für (Min.)", bo_fallback: "Wenn der Zeitplan aus sagt, ausgehen von (°C)", bo_fallback_help: "Wird verwendet, wenn ein Raum durch den Zeitplan gerade aus ist, während du boostest.",
-    pd: "Verzögerung beim Verlassen", pd_help: "Vor dem Profilwechsel warten, wenn die Person weggeht (nicht beim Heimkommen). Wechselt der Zustand innerhalb der Zeit zurück, passiert nichts. Verhindert Wechsel durch kurze GPS-Aussetzer.",
+    pd: "Verzögerung beim Verlassen", pd_help: "Vor dem Profilwechsel warten, wenn die Person oder die letzte von mehreren weggeht (nicht beim Heimkommen). Wechselt der Zustand innerhalb der Zeit zurück, passiert nichts. Verhindert Wechsel durch kurze GPS-Aussetzer.",
     pd_minutes: "Wartezeit (Min.)",
     fd: "Freie Tage", fd_help: "Feiertage und freie Tage verwenden die Blöcke eines anderen Wochentags (Standard Sonntag) statt ihrer eigenen. Jede Quelle hat einen eigenen Schalter; ausgeschaltet bleibt die Entität erhalten.",
     fd_workday: "Arbeitstag-Sensor", fd_workday_help: "Die Workday-Integration. Aus an einem normalen Arbeitstag bedeutet Feiertag; Wochenenden sind nicht betroffen.",
@@ -283,6 +291,24 @@ function personStates(hass, T) {
   return states;
 }
 
+// Checkbox list with a search box: friendly name + entity id, A-Z. Typing filters in place (no
+// re-render, so the input keeps focus); a query also finds entities the filter leaves out.
+export function entityChecklist(hass, T, { prefix, filter, exclude = [], get, set, height = 200 }) {
+  const list = h("div", { class: "entity-list", style: `display:flex;flex-direction:column;gap:2px;max-height:${height}px;overflow:auto` });
+  const fill = (query) => {
+    const options = entityOptions(hass.states, { prefix, filter, selected: get(), query, exclude });
+    list.replaceChildren(...(options.length ? options.map((o) => h("label", { style: "display:flex;gap:6px;align-items:baseline" },
+      h("input", { type: "checkbox", checked: get().includes(o.id), onchange: (ev) => {
+        set(ev.target.checked ? [...get(), o.id] : get().filter((x) => x !== o.id));
+      } }),
+      h("span", {}, o.name, o.name !== o.id ? h("span", { class: "muted" }, " " + o.id) : null)))
+      : [h("div", { class: "muted" }, T("entity_none_found"))]));
+  };
+  fill("");
+  return h("div", { style: "display:flex;flex-direction:column;gap:6px" },
+    h("input", { type: "text", placeholder: T("entity_search"), oninput: (ev) => fill(ev.target.value) }), list);
+}
+
 // A card for an optional feature: its own on/off switch, the settings stay stored while it is off.
 export const featureCard = (title, help, enabled, onToggle, ...rows) => h("div", { class: "card feature" + (enabled ? "" : " off") },
   h("div", { class: "feature-head" }, h("h3", {}, title), toggle(enabled, onToggle)),
@@ -340,7 +366,7 @@ export function renderSettings({ state, T, call, getHass, render }) {
       h("option", { value: "" }, T("away_profile_none")),
       ...data.profiles.map((p) => h("option", { value: p, selected: p === s.away_profile }, p)))));
 
-  const states = personStates(hass, T);
+  const states = householdStates(personStates(hass, T), s.person_entities.length, T);
   const stateOptions = (rule, key, withAny) => {
     const list = [...states, ...(rule[key] && !states.some(([v]) => v === rule[key]) ? [[rule[key], rule[key]]] : [])];
     return [...(withAny ? [h("option", { value: "" }, T("rule_any"))] : []),
@@ -358,8 +384,14 @@ export function renderSettings({ state, T, call, getHass, render }) {
       onchange: (ev) => { rule.delay = ev.target.value === "" ? null : Math.max(0, Math.round(Number(ev.target.value))); } }),
     h("button", { class: "btn secondary", onclick: () => { s.presence_rules.splice(index, 1); render(); } }, "✕")));
   const presenceCard = card(T("presence"), T("presence_help"),
-    fieldRow(T("person"), null, entitySelect(hass, "person.", s.person_entity, (v) => { s.person_entity = v; render(); })),
-    s.person_entity ? h("div", {}, ...ruleRows,
+    fieldRow(T("persons"), T("persons_help"), entityChecklist(hass, T, { prefix: "person.", height: 160, get: () => s.person_entities,
+      set: (v) => {
+        const kind = (list) => Math.min(list.length, 2); // nobody / one / several: other rows or labels
+        const changed = kind(v) !== kind(s.person_entities);
+        s.person_entities = v;
+        if (changed) render();
+      } })),
+    s.person_entities.length ? h("div", {}, ...ruleRows,
       h("button", { class: "btn secondary", onclick: () => {
         s.presence_rules.push({ state: "home", profile: data.profiles[0] || "", from_state: null, delay: null }); render();
       } }, "+ " + T("add_rule"))) : null);

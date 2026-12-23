@@ -180,3 +180,12 @@ def test_forget_rooms_drops_only_unknown_rooms():
     data = StoreData(learning={"r1": {"samples": []}, "gone": {"samples": []}}, stats={"r1": {}, "gone": {}})
     forget_rooms(data, ["r1", "r2"])
     assert list(data.learning) == ["r1"] and list(data.stats) == ["r1"]
+
+
+def test_restore_persons_from_new_and_old_files():
+    config = _export()
+    config["settings"]["person_entities"] = ["person.a", "person.b"]
+    assert plan_restore(config, ROOMS, {}).settings.person_entities == ["person.a", "person.b"]
+    del config["settings"]["person_entities"]
+    config["settings"]["person_entity"] = "person.a"
+    assert plan_restore(config, ROOMS, {}).settings.person_entities == ["person.a"]

@@ -1,7 +1,7 @@
 // Rooms tab: add, edit and remove rooms (thermostats).
 import { addStrings, h, errText } from "./thermoplan-common.js";
-import { card, fieldRow, entitySelect, featureCard, saveBar, markSaved } from "./thermoplan-settings.js";
-import { entityOptions, isOpening } from "./thermoplan-entity-logic.js";
+import { card, fieldRow, entityChecklist, entitySelect, featureCard, saveBar, markSaved } from "./thermoplan-settings.js";
+import { isOpening } from "./thermoplan-entity-logic.js";
 import { FAN_DEFAULTS, fanCapabilities, fanHints, fanPayload, minutesToTime, timeToMinutes } from "./thermoplan-fan-logic.js";
 
 addStrings(
@@ -16,7 +16,7 @@ addStrings(
     room_off_target: "Off temperature (°C)",
     room_off_target_help: "Some thermostats only accept 4.5 as off.",
     room_windows: "Window sensors", room_windows_help: "Optional. Only needed if the thermostat does not handle windows itself (e.g. without Better Thermostat). The room is off while any selected sensor is open. Window and door sensors are listed; search to find any other binary sensor.",
-    entity_search: "Search by name or entity ID", entity_none_found: "Nothing found.",
+   
     room_cutoff: "Outdoor cutoff", room_cutoff_scope: "Use",
     scope_global: "Global settings", scope_room: "Settings for this room only", scope_off: "Disabled",
     save_room: "Save room", delete_room: "Delete room", confirm_delete_room: "Delete this room? Its learned data and heating statistics are deleted too.",
@@ -72,7 +72,7 @@ addStrings(
     room_off_target: "Aus-Temperatur (°C)",
     room_off_target_help: "Manche Thermostate akzeptieren nur 4,5 als Aus.",
     room_windows: "Fenstersensoren", room_windows_help: "Optional. Nur nötig, wenn das Thermostat Fenster nicht selbst behandelt (z. B. ohne Better Thermostat). Der Raum ist aus, solange ein gewählter Sensor offen ist. Fenster- und Türsensoren werden angezeigt; über die Suche findest du jeden anderen Binärsensor.",
-    entity_search: "Nach Name oder Entitäts-ID suchen", entity_none_found: "Nichts gefunden.",
+   
     rf_more_climates: "Weitere Thermostate in diesem Raum", rf_more_climates_help: "Jedes Thermostat des Raums bekommt dieselbe Zieltemperatur. Leer lassen, wenn der Raum nur eines hat.",
     rf_sensor: "Raumtemperatur-Sensor", rf_sensor_help: "Ein externer Sensor für die echte Raumtemperatur. Wird für Übersicht, Warnungen und Lernen statt der Messung des Thermostats genutzt.",
     rf_sensor_entity: "Sensor", rf_occ_present_after: "nach (Min.)", rf_occ_absent_after: "nach (Min.)",
@@ -133,24 +133,6 @@ const DEFAULTS = {
 };
 
 const toNum = (v) => (v === null || v === undefined || v === "" ? null : Number(v));
-
-// Checkbox list with a search box: friendly name + entity id, A-Z. Typing filters in place (no
-// re-render, so the input keeps focus); a query also finds entities the filter leaves out.
-function entityChecklist(hass, T, { prefix, filter, exclude = [], get, set, height = 200 }) {
-  const list = h("div", { class: "entity-list", style: `display:flex;flex-direction:column;gap:2px;max-height:${height}px;overflow:auto` });
-  const fill = (query) => {
-    const options = entityOptions(hass.states, { prefix, filter, selected: get(), query, exclude });
-    list.replaceChildren(...(options.length ? options.map((o) => h("label", { style: "display:flex;gap:6px;align-items:baseline" },
-      h("input", { type: "checkbox", checked: get().includes(o.id), onchange: (ev) => {
-        set(ev.target.checked ? [...get(), o.id] : get().filter((x) => x !== o.id));
-      } }),
-      h("span", {}, o.name, o.name !== o.id ? h("span", { class: "muted" }, " " + o.id) : null)))
-      : [h("div", { class: "muted" }, T("entity_none_found"))]));
-  };
-  fill("");
-  return h("div", { style: "display:flex;flex-direction:column;gap:6px" },
-    h("input", { type: "text", placeholder: T("entity_search"), oninput: (ev) => fill(ev.target.value) }), list);
-}
 
 export function renderRooms({ state, T, call, getHass, load, render }) {
   const hass = getHass();

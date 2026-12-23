@@ -45,7 +45,7 @@ def test_store_defaults():
 def test_entity_references_skip_switched_off_features():
     from custom_components.thermoplan.model import CUTOFF_ROOM, RoomConfig, Settings, entity_references
 
-    settings = Settings(person_entity="person.me")
+    settings = Settings(person_entities=["person.me", "person.you"])
     settings.features["calendar_away"] = {"enabled": True, "entity": "calendar.trips"}
     settings.features["workday"] = {"enabled": False, "entity": "binary_sensor.workday"}
     room = RoomConfig.from_data("r1", "Bad", {
@@ -55,7 +55,7 @@ def test_entity_references_skip_switched_off_features():
     })
     refs = {(r.kind, r.entity, r.room_name) for r in entity_references(settings, [room])}
     assert refs == {
-        ("person", "person.me", None), ("calendar_away", "calendar.trips", None),
+        ("person", "person.me", None), ("person", "person.you", None), ("calendar_away", "calendar.trips", None),
         ("thermostat", "climate.a", "Bad"), ("thermostat", "climate.b", "Bad"),
         ("window_sensor", "binary_sensor.w", "Bad"), ("room_outdoor_sensor", "sensor.out", "Bad"),
     }

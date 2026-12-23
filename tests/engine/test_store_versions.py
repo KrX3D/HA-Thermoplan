@@ -89,3 +89,26 @@ def test_migrate_store_keeps_data():
     assert migrated == OLDER
     assert migrated is not OLDER
     assert migrate_store(1, 0, None) == {}
+
+
+def test_single_person_of_older_versions_becomes_the_list():
+    data = store_from_dict(OLDER)
+    assert data.settings.person_entities == ["person.me"]
+    saved = store_to_dict(data)["settings"]
+    assert saved["person_entities"] == ["person.me"] and saved["person_entity"] == "person.me"
+
+
+def test_several_persons_round_trip_and_keep_the_first_for_older_versions():
+    data = store_from_dict({"settings": {"person_entities": ["person.b", "person.a", "person.b"], "person_entity": "person.x"}})
+    assert data.settings.person_entities == ["person.b", "person.a"]
+    saved = json.loads(json.dumps(store_to_dict(data)))
+    assert saved["settings"]["person_entity"] == "person.b"
+    assert store_from_dict(saved) == data
+    # everybody deselected: the old field must not bring one back
+    assert store_from_dict({"settings": {"person_entities": [], "person_entity": "person.x"}}).settings.person_entities == []
+
+
+def test_broken_stored_persons_do_not_block_loading():
+    assert store_from_dict({"settings": {"person_entities": ["person.a", 5, None, {}]}}).settings.person_entities == ["person.a"]
+    raw = {"settings": {"person_entities": "junk", "person_entity": "person.a"}}
+    assert store_from_dict(raw).settings.person_entities == ["person.a"]

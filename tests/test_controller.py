@@ -228,7 +228,7 @@ async def test_presence_rule_ignores_attribute_updates_and_keeps_overrides(hass,
     room_id = next(iter(controller.rooms))
     controller.data.room_plans[room_id] = {"Home": "s"}
     controller.data.profiles.append("Away")
-    controller.data.settings.person_entity = "person.alex"
+    controller.data.settings.person_entities = ["person.alex"]
     controller.data.settings.presence_rules = [PresenceRule("home", "Home")]
     await controller.async_set_settings(controller.data.settings)  # saves and reloads
     await hass.async_block_till_done()
@@ -682,7 +682,7 @@ async def test_presence_rule_from_state_with_delay(hass, hass_storage):
     controller = entry.runtime_data
     controller.data.profiles.append("Away")
     controller.data.profiles.append("Warm")
-    controller.data.settings.person_entity = "person.alex"
+    controller.data.settings.person_entities = ["person.alex"]
     controller.data.settings.presence_rules = [
         PresenceRule("not_home", "Away"),
         PresenceRule("not_home", "Warm", from_state="work", delay=90),
@@ -694,6 +694,111 @@ async def test_presence_rule_from_state_with_delay(hass, hass_storage):
     await hass.async_block_till_done()
     assert any("'Warm' in 90 min" in e["message"] for e in controller.events)
     assert controller.data.state.active_profile != "Away"
+
+
+async def _household(hass, hass_storage, rules, **states):
+    """Controller with the persons ``states`` (alex="home", ...) and the profiles Home and Away."""
+    for name, state in states.items():
+        if state is not None:
+            hass.states.async_set(f"person.{name}", state)
+    hass.states.async_set(ROOM, "heat", {"temperature": 15})
+    async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    store = _store(person_entities=[f"person.{name}" for name in states], presence_rules=rules)
+    store["data"]["profiles"] = ["Home", "Away"]
+    store["data"]["state"]["active_profile"] = "Home"
+    return (await _setup(hass, hass_storage, store=store)).runtime_data
+
+
+async def _move(hass, name, state) -> None:
+    if state is None:
+        hass.states.async_remove(f"person.{name}")
+    else:
+        hass.states.async_set(f"person.{name}", state)
+    await hass.async_block_till_done()
+
+
+async def _after(hass, freezer, minutes) -> None:
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    freezer.tick(minutes * 60 + 1)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+def _rules(delay=None):
+    from custom_components.thermoplan.model import PresenceRule
+
+    return [PresenceRule("home", "Home"), PresenceRule("not_home", "Away", delay=delay)]
+
+
+async def test_household_last_one_gone_first_one_home(hass, hass_storage):
+    controller = await _household(hass, hass_storage, _rules(), alex="home", anna="home")
+    await _move(hass, "alex", "not_home")
+    assert controller.data.state.active_profile == "Home"  # anna is still there
+    await _move(hass, "anna", "Work")
+    assert controller.data.state.active_profile == "Away"
+    await _move(hass, "alex", "home")
+    assert controller.data.state.active_profile == "Home"
+    await _move(hass, "anna", "home")  # the second one changes nothing
+    changes = [e["message"] for e in controller.events if "person." in e["message"]]
+    assert len(changes) == 2 and all(m.startswith("Profile changed") for m in changes)
+
+
+async def test_household_delay_keeps_running_while_people_move_outside(hass, hass_storage, freezer):
+    controller = await _household(hass, hass_storage, _rules(10), alex="not_home", anna="home")
+    await _move(hass, "anna", "not_home")
+    await _after(hass, freezer, 6)
+    await _move(hass, "alex", "Shop")
+    assert controller.data.state.active_profile == "Home"
+    await _after(hass, freezer, 5)  # 11 min after the last one left, 5 after alex moved
+    assert controller.data.state.active_profile == "Away"
+
+
+async def test_household_return_cancels_the_pending_switch(hass, hass_storage, freezer):
+    controller = await _household(hass, hass_storage, _rules(10), alex="not_home", anna="home")
+    await _move(hass, "anna", "not_home")
+    await _move(hass, "alex", "home")
+    await _after(hass, freezer, 11)
+    assert controller.data.state.active_profile == "Home"
+
+
+@pytest.mark.parametrize("lost", ["unknown", "unavailable", None])
+async def test_household_unknown_person_keeps_the_profile(hass, hass_storage, freezer, lost):
+    controller = await _household(hass, hass_storage, _rules(10), alex="not_home", anna="home")
+    await _move(hass, "anna", "not_home")
+    await _move(hass, "alex", lost)  # cancels the pending switch
+    await _after(hass, freezer, 11)
+    assert controller.data.state.active_profile == "Home"
+    assert any("state of person.alex is not known" in e["message"] for e in controller.events)
+    await _move(hass, "anna", lost)
+    assert any("state of person.alex, person.anna is not known" in e["message"] for e in controller.events)
+    await _move(hass, "anna", "not_home")
+    await _move(hass, "alex", "not_home")  # known again: everyone is away
+    await _after(hass, freezer, 11)
+    assert controller.data.state.active_profile == "Away"
+
+
+async def test_household_zone_rule_needs_everyone_there(hass, hass_storage):
+    from custom_components.thermoplan.model import PresenceRule
+
+    controller = await _household(hass, hass_storage, [PresenceRule("Work", "Away")], alex="home", anna="Work")
+    await _move(hass, "alex", "not_home")
+    assert controller.data.state.active_profile == "Home"
+    await _move(hass, "alex", "Work")
+    assert controller.data.state.active_profile == "Away"
+
+
+async def test_diagnostics_hides_a_household(hass, hass_storage):
+    controller = await _household(hass, hass_storage, _rules(10), alex="Work Alex", sam="home")
+    await _move(hass, "sam", "Work Alex")  # logs the zone as household state
+    await _move(hass, "sam", "not_home")
+    controller.log("Profile changed from 'Home' to 'Away' (presence rule: person.sam changed from 'Work Alex' to 'not_home'; "
+                   "household changed from 'Work Alex' to 'not_home' (kept for the delay))")
+    assert any("household changed from 'home' to 'Work Alex'" in e["message"] for e in controller.events)
+    diag = await _diagnostics_without_persons(hass, controller.entry)
+    assert any("household changed from '**REDACTED**'" in e["message"] for e in diag["log"])
+    assert any(e["message"].startswith("Profile changed from 'Home' to 'Away'") for e in diag["log"])
 
 
 async def test_delayed_presence_rule_switches_after_the_delay(hass, hass_storage):
@@ -710,7 +815,7 @@ async def test_delayed_presence_rule_switches_after_the_delay(hass, hass_storage
     entry = await _setup(hass, hass_storage)
     controller = entry.runtime_data
     controller.data.profiles.append("Away")
-    controller.data.settings.person_entity = "person.alex"
+    controller.data.settings.person_entities = ["person.alex"]
     controller.data.settings.presence_rules = [PresenceRule("not_home", "Away", delay=10)]
     await controller.async_set_settings(controller.data.settings)
     await hass.async_block_till_done()
@@ -1068,7 +1173,7 @@ async def test_diagnostics_hides_person_zone_and_calendar_text(hass, hass_storag
     entry = await _setup(hass, hass_storage)
     controller = entry.runtime_data
     settings = controller.data.settings
-    settings.person_entity = "person.alex"
+    settings.person_entities = ["person.alex"]
     settings.presence_rules = [PresenceRule("home", "Home"), PresenceRule("Work Alex", "Home", from_state="Gym Alex")]
     settings.features["calendar_away"] = {"enabled": True, "entity": "calendar.family", "match": "Urlaub Mallorca"}
     settings.features["free_calendar"] = {"enabled": True, "entity": "calendar.alex_mail_com", "match": "Frei"}
@@ -1130,7 +1235,7 @@ async def test_diagnostics_hides_person_used_for_occupancy(hass, hass_storage, e
     async_mock_service(hass, "climate", "set_hvac_mode")
     entry = await _setup(
         hass, hass_storage, {"occupancy_enabled": enabled, "occupancy_entity": "person.alex"},
-        _store(person_entity="person.sam"),
+        _store(person_entities=["person.sam"]),
     )
     diag = await _diagnostics_without_persons(hass, entry)
     # the two persons stay apart
