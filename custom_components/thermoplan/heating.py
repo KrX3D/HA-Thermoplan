@@ -66,11 +66,26 @@ class HeatingStatsMixin:
                     days[day] = round(days.get(day, 0.0) + minutes, 2)
                     changed = True
             rt.stat_at, rt.stat_heating = now, self._is_heating(room)
+        self._stats_unsaved |= changed
         if changed and (self._stats_saved is None or now - self._stats_saved >= timedelta(minutes=10)):
             self._stats_saved = now
             for days in self.data.stats.values():
                 for old in sorted(days)[:-MAX_STATS_DAYS]:
                     del days[old]
+            self._stats_unsaved = False
+            await self._store.async_save(self.data)
+
+    def heating_minutes_today(self, room_id: str) -> float:
+        return self.data.stats.get(room_id, {}).get(local_now().date().isoformat(), 0.0)
+
+    async def async_save_stats(self, _event: object = None) -> None:
+        """Save the minutes since the last periodic save, before a reload or shutdown.
+
+        Only when there are any: while a restore adds rooms one by one, each reload has already dropped the
+        history of the rooms still to come from memory, and saving would drop it from the store too.
+        """
+        if self._stats_unsaved:
+            self._stats_unsaved = False
             await self._store.async_save(self.data)
 
     async def async_merge_stats(self, room_id: str, days: dict[str, float]) -> None:

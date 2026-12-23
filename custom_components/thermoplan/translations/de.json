@@ -52,6 +52,9 @@
     "sensor": {
       "room_target": {
         "name": "Solltemperatur"
+      },
+      "heating_time_today": {
+        "name": "Heizzeit heute"
       }
     },
     "button": {

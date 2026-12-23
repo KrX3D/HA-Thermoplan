@@ -150,6 +150,7 @@ If Better Thermostat switches a thermostat off because a window is open, Thermop
 | `binary_sensor` Problem | On while Thermoplan has a warning, attribute `warnings` |
 | `binary_sensor` Free day | On on a holiday or day off found by the free-day sources |
 | `sensor` Target (per room) | Current target, attributes `reason`, `schedule_target`, `override_until`, `next_change`, `next_target`, `preheat_start`, `preheat_minutes` |
+| `sensor` Heating time today (per room) | Minutes the room was heated today, starts at 0 at midnight. Has long-term statistics: use it in a statistics graph (*Change* per day), dashboards and automations |
 
 ## Development
 

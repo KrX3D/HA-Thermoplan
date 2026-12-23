@@ -52,6 +52,9 @@
     "sensor": {
       "room_target": {
         "name": "Target"
+      },
+      "heating_time_today": {
+        "name": "Heating time today"
       }
     },
     "button": {
