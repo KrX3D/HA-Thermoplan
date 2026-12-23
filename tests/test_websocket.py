@@ -312,3 +312,23 @@ async def test_history_of_a_room_deleted_in_home_assistant_is_dropped(hass, hass
     await hass.async_block_till_done()
     data = _controller(hass).data
     assert list(data.learning) == [office] and list(data.stats) == [office]
+
+
+async def test_invalid_settings_are_not_saved(hass, hass_storage, hass_ws_client):
+    client = await _client(hass, hass_ws_client)
+
+    async def call(msg: dict) -> dict:
+        await client.send_json_auto_id(msg)
+        response = await client.receive_json()
+        await hass.async_block_till_done()
+        return response
+
+    before = (await call({"type": "thermoplan/get"}))["result"]["settings"]
+    bad = {**before, "season_start": ["a", "b"]}
+    config = {"format": "thermoplan", "version": 1, "profiles": ["Home"], "settings": bad}
+    for msg in ({"type": "thermoplan/set_settings", "settings": bad}, {"type": "thermoplan/restore", "config": config}):
+        response = await call(msg)
+        assert response["error"]["code"] == "invalid"
+        assert "season_start" in response["error"]["message"]
+    assert (await call({"type": "thermoplan/get"}))["result"]["settings"] == before
+    assert (await call({"type": "thermoplan/set_settings", "settings": before}))["success"]

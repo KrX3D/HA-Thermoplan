@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import voluptuous as vol
+from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError, Unauthorized, UnknownUser
 from homeassistant.helpers import config_validation as cv
 
 from .const import DOMAIN
@@ -34,6 +35,22 @@ def _controller(hass: HomeAssistant):
     return entries[0].runtime_data
 
 
+async def _check_user(hass: HomeAssistant, call: ServiceCall, controller, room_ids: list[str] | None = None) -> None:
+    """The calling user must be allowed to control the rooms' thermostats (None = all rooms).
+
+    Automations and scripts started by a trigger have no user and are always allowed.
+    """
+    if not call.context.user_id:
+        return
+    user = await hass.auth.async_get_user(call.context.user_id)
+    if user is None:
+        raise UnknownUser(context=call.context, permission=POLICY_CONTROL)
+    for room_id in controller.rooms if room_ids is None else room_ids:
+        for entity in controller.rooms[room_id].climates:
+            if not user.permissions.check_entity(entity, POLICY_CONTROL):
+                raise Unauthorized(context=call.context, entity_id=entity, permission=POLICY_CONTROL)
+
+
 def async_register_services(hass: HomeAssistant) -> None:
     """Register the Thermoplan services once."""
     if hass.services.has_service(DOMAIN, "hold"):
@@ -47,6 +64,7 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def set_profile(call: ServiceCall) -> None:
         controller = _controller(hass)
+        await _check_user(hass, call, controller)
         if call.data["profile"] not in controller.data.profiles:
             raise ServiceValidationError(f"Unknown profile: {call.data['profile']}")
         await controller.async_set_profile(call.data["profile"], "service call")
@@ -57,6 +75,7 @@ def async_register_services(hass: HomeAssistant) -> None:
             raise ServiceValidationError("Give either temperature or offset")
         mode, value = ("fixed", call.data["temperature"]) if "temperature" in call.data else ("offset", call.data["offset"])
         ids = room_ids(controller, call)
+        await _check_user(hass, call, controller, ids)
         controller.check_hold(ids, mode, value)
         await controller.async_hold(ids, mode, value, call.data["minutes"])
 
@@ -64,16 +83,20 @@ def async_register_services(hass: HomeAssistant) -> None:
         controller = _controller(hass)
         defaults = controller.data.settings.feature("boost")
         ids = room_ids(controller, call)
+        await _check_user(hass, call, controller, ids)
         offset = float(call.data.get("offset", defaults["offset"]))
         controller.check_hold(ids, "offset", offset)
         await controller.async_hold(ids, "offset", offset, call.data.get("minutes", defaults["minutes"]))
 
     async def cancel_hold(call: ServiceCall) -> None:
         controller = _controller(hass)
-        await controller.async_cancel_holds(room_ids(controller, call))
+        ids = room_ids(controller, call)
+        await _check_user(hass, call, controller, ids)
+        await controller.async_cancel_holds(ids)
 
     async def set_away(call: ServiceCall) -> None:
         controller = _controller(hass)
+        await _check_user(hass, call, controller)
         if "until" in call.data:
             await controller.async_set_away_until(call.data["until"])
         else:
