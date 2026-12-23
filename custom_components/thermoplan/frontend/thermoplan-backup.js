@@ -4,10 +4,12 @@ import { card } from "./thermoplan-settings.js";
 
 addStrings(
   {
-    bk: "Backup", bk_help: "Profiles, schedules, rooms with their plans and all settings including presence rules. Learned data, heating statistics and the log are not included.",
+    bk: "Backup", bk_help: "Profiles, schedules, rooms with their plans and all settings including presence rules. Learned data and heating statistics are optional, e.g. for moving to a new Home Assistant. The log is not included.",
+    bk_history: "Include learned data and heating statistics", bk_history_report: "Learned data and heating statistics",
+    bk_history_room: "{room}: {samples} learned measurements, {days} days of statistics",
     bk_export: "Export", bk_exporting: "Exporting…", bk_exported: "Downloaded",
     bk_restore_title: "Restore from a file",
-    bk_restore_help: "Replaces profiles, schedules, plans and settings with the file. Rooms are matched by id (same installation), then by thermostat; missing ones are created.",
+    bk_restore_help: "Replaces profiles, schedules, plans and settings with the file. Rooms are matched by id (same installation), then by thermostat; missing ones are created. Learned data and heating statistics in the file are added to the existing ones.",
     bk_file: "Choose file", bk_remove: "Remove rooms that are not in the file",
     bk_restore: "Restore", bk_restoring: "Restoring…", bk_bad_json: "This file is not valid JSON",
     bk_confirm: "Replace the current Thermoplan setup with this file? Export first if you may want to go back.",
@@ -17,10 +19,12 @@ addStrings(
     bk_profiles: "Profiles", bk_schedules: "Schedules", bk_warnings: "Warnings", bk_exported_at: "Exported",
   },
   {
-    bk: "Sicherung", bk_help: "Profile, Zeitpläne, Räume mit ihren Plänen und alle Einstellungen inklusive Anwesenheitsregeln. Gelerntes, Heizstatistik und Protokoll sind nicht enthalten.",
+    bk: "Sicherung", bk_help: "Profile, Zeitpläne, Räume mit ihren Plänen und alle Einstellungen inklusive Anwesenheitsregeln. Gelerntes und Heizstatistik sind optional, z. B. für den Umzug auf ein neues Home Assistant. Das Protokoll ist nicht enthalten.",
+    bk_history: "Gelerntes und Heizstatistik mitnehmen", bk_history_report: "Gelerntes und Heizstatistik",
+    bk_history_room: "{room}: {samples} gelernte Messungen, {days} Tage Statistik",
     bk_export: "Exportieren", bk_exporting: "Exportiere…", bk_exported: "Heruntergeladen",
     bk_restore_title: "Aus Datei wiederherstellen",
-    bk_restore_help: "Ersetzt Profile, Zeitpläne, Pläne und Einstellungen durch die Datei. Räume werden über die ID (gleiche Installation), sonst über das Thermostat zugeordnet; fehlende werden angelegt.",
+    bk_restore_help: "Ersetzt Profile, Zeitpläne, Pläne und Einstellungen durch die Datei. Räume werden über die ID (gleiche Installation), sonst über das Thermostat zugeordnet; fehlende werden angelegt. Gelerntes und Heizstatistik aus der Datei werden zu den vorhandenen hinzugefügt.",
     bk_file: "Datei wählen", bk_remove: "Räume entfernen, die nicht in der Datei sind",
     bk_restore: "Wiederherstellen", bk_restoring: "Stelle wieder her…", bk_bad_json: "Diese Datei ist kein gültiges JSON",
     bk_confirm: "Die aktuelle Thermoplan-Einrichtung durch diese Datei ersetzen? Vorher exportieren, falls du zurück willst.",
@@ -41,14 +45,15 @@ function download(name, text) {
 }
 
 export function renderBackup({ state, T, getHass, load }) {
-  const bk = (state.backup ||= { config: null, fileName: "", remove: false, report: null, error: null, busy: false, status: "" });
+  const bk = (state.backup ||= { config: null, fileName: "", remove: false, history: false, report: null, error: null, busy: false, status: "" });
+  const history = h("input", { type: "checkbox", checked: bk.history, onchange: (ev) => { bk.history = ev.target.checked; } });
   const exportStatus = h("span", { class: "msg" });
   const exportBtn = h("button", { class: "btn" }, T("bk_export"));
   exportBtn.addEventListener("click", async () => {
     exportBtn.disabled = true;
     exportStatus.textContent = T("bk_exporting");
     try {
-      const data = await getHass().callWS({ type: "thermoplan/export" });
+      const data = await getHass().callWS({ type: "thermoplan/export", include_history: bk.history });
       download(`thermoplan-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data, null, 2));
       exportStatus.textContent = T("bk_exported");
       exportStatus.className = "msg";
@@ -85,6 +90,8 @@ export function renderBackup({ state, T, getHass, load }) {
       ...list(T("bk_profiles"), r.profiles), ...list(T("bk_schedules"), r.schedules),
       ...list(T("bk_updated"), r.rooms_updated), ...list(T("bk_created"), r.rooms_created),
       ...list(T("bk_removed"), r.rooms_removed, "warn"), ...list(T("bk_kept"), r.rooms_kept),
+      ...list(T("bk_history_report"), r.history?.map((i) => T("bk_history_room")
+        .replace("{samples}", i.samples).replace("{days}", i.days).replace("{room}", () => i.room))),
       ...list(T("bk_warnings"), r.warnings, "warn")));
   }
 
@@ -132,7 +139,7 @@ export function renderBackup({ state, T, getHass, load }) {
   });
 
   const out = h("div", {},
-    card(T("bk"), T("bk_help"), h("div", { class: "row" }, exportBtn, exportStatus)),
+    card(T("bk"), T("bk_help"), h("div", { class: "row" }, h("label", {}, history, " " + T("bk_history")), exportBtn, exportStatus)),
     card(T("bk_restore_title"), T("bk_restore_help"),
       h("div", { class: "row" }, fileInput, fileBtn, fileName),
       h("div", { class: "row", style: "margin-top:12px" }, h("label", {}, remove, " " + T("bk_remove")), restoreBtn, status),

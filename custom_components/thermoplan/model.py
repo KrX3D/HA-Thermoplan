@@ -80,6 +80,9 @@ class State:
     fan_on_by_us: list[str] = field(default_factory=list)  # fan entity ids Thermoplan turned on
 
 
+MAX_STATS_DAYS = 800  # days of heating statistics kept per room
+
+
 @dataclass
 class StoreData:
     """Everything kept in the Thermoplan store."""

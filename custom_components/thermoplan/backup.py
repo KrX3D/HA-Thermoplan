@@ -1,29 +1,56 @@
 """Export and restore of the whole Thermoplan setup as JSON (no Home Assistant imports).
 
 An export holds profiles, schedules, rooms with their plans and all settings including
-presence rules. Learned data, heating statistics and runtime state (holds, away) are not
-part of it: they belong to the house, not to the configuration.
+presence rules. Learned data and heating statistics are only included on request (to move
+to another Home Assistant); runtime state (holds, away) never is.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
+from datetime import date, datetime
+from math import isfinite
 from typing import Any
 
+from .engine.learning import HEAT, IDLE, MAX_SAMPLES, Sample
 from .engine.schedule import Schedule, validate
-from .model import Settings, StoreData, schedule_from_dict, schedule_to_dict, settings_from_dict, settings_to_dict
+from .model import (
+    MAX_STATS_DAYS,
+    Settings,
+    StoreData,
+    schedule_from_dict,
+    schedule_to_dict,
+    settings_from_dict,
+    settings_to_dict,
+)
 
 FORMAT = "thermoplan"
 VERSION = 1
+MAX_DAY_MINUTES = 25 * 60  # the day the clocks go back has 25 hours
 
 
 class BackupInvalid(ValueError):
     """The file is not a Thermoplan export or cannot be restored."""
 
 
-def build_export(data: StoreData, rooms: list[dict[str, Any]], exported: str) -> dict[str, Any]:
-    """``rooms``: ``{"id", "name", "data"}`` per room (``data`` = the subentry data)."""
+def build_export(
+    data: StoreData, rooms: list[dict[str, Any]], exported: str, include_history: bool = False
+) -> dict[str, Any]:
+    """``rooms``: ``{"id", "name", "data"}`` per room (``data`` = the subentry data).
+
+    ``include_history`` adds ``samples`` (learned) and ``stats`` (heating minutes per day) to each
+    room. Versions that do not know these keys ignore them, so the format version stays the same.
+    """
+
+    def history(room_id: str) -> dict[str, Any]:
+        if not include_history:
+            return {}
+        return {
+            "samples": list(data.learning.get(room_id, {}).get("samples", [])),
+            "stats": dict(data.stats.get(room_id, {})),
+        }
+
     return {
         "format": FORMAT,
         "version": VERSION,
@@ -38,6 +65,7 @@ def build_export(data: StoreData, rooms: list[dict[str, Any]], exported: str) ->
                 "name": room["name"],
                 "data": dict(room["data"]),
                 "plan": dict(data.room_plans.get(room["id"], {})),
+                **history(room["id"]),
             }
             for room in rooms
         ],
@@ -52,6 +80,66 @@ class RestoreRoom:
     data: dict[str, Any]
     plan: dict[str, str]
     target_id: str | None = None
+    samples: list[dict[str, Any]] = field(default_factory=list)  # learned data, if the file has it
+    stats: dict[str, float] = field(default_factory=dict)  # heating minutes per day, if the file has them
+
+
+def _read_samples(raw: Any) -> tuple[list[dict[str, Any]], int]:
+    """The usable learned samples and how many entries were not; a broken one would stop the integration loading."""
+    if raw is None:
+        return [], 0
+    if not isinstance(raw, list):
+        return [], 1
+    good = []
+    for item in raw:
+        try:
+            sample = Sample.from_dict(item)
+            datetime.fromisoformat(sample.at)
+            numbers = [sample.minutes, sample.delta, sample.t_avg, sample.rate, sample.t_out or 0.0]
+            if sample.kind in (HEAT, IDLE) and all(isfinite(n) for n in numbers):
+                good.append(sample.to_dict())
+        except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
+            continue
+    return good, len(raw) - len(good)
+
+
+def _read_stats(raw: Any) -> tuple[dict[str, float], int]:
+    """The usable heating days and how many entries were not."""
+    if raw is None:
+        return {}, 0
+    if not isinstance(raw, dict):
+        return {}, 1
+    good = {}
+    for day, value in raw.items():
+        try:
+            minutes = float(value)
+            if date.fromisoformat(day).isoformat() == day and 0 <= minutes <= MAX_DAY_MINUTES:
+                good[day] = minutes
+        except (OverflowError, TypeError, ValueError):
+            continue
+    return good, len(raw) - len(good)
+
+
+def merge_history(data: StoreData, room_id: str, room: RestoreRoom) -> None:
+    """Add the learned data and heating statistics of a restored room; nothing recorded here is lost."""
+    if room.samples:
+        mine = data.learning.get(room_id, {}).get("samples", [])
+        by_end = {(s["at"], s["kind"]): s for s in [*room.samples, *mine]}
+        newest = sorted(by_end.values(), key=lambda s: datetime.fromisoformat(s["at"]).timestamp())
+        data.learning[room_id] = {"samples": newest[-MAX_SAMPLES:]}
+    if room.stats:
+        days = dict(data.stats.get(room_id, {}))
+        for day, minutes in room.stats.items():
+            # The day of the export is only partly recorded in the file, so the larger number is the full one.
+            days[day] = max(minutes, days.get(day, 0.0))
+        data.stats[room_id] = {day: days[day] for day in sorted(days)[-MAX_STATS_DAYS:]}
+
+
+def forget_rooms(data: StoreData, rooms: Collection[str]) -> None:
+    """Drop the learned data and heating statistics of every room that is not in ``rooms``."""
+    for history in (data.learning, data.stats):
+        for room_id in [i for i in history if i not in rooms]:
+            del history[room_id]
 
 
 @dataclass
@@ -74,6 +162,11 @@ class RestorePlan:
             "rooms_created": [r.name for r in self.rooms if not r.target_id],
             "rooms_removed": [names.get(i, i) for i in self.remove],
             "rooms_kept": [names.get(i, i) for i in self.keep],
+            "history": [
+                {"room": r.name, "samples": len(r.samples), "days": len(r.stats)}
+                for r in self.rooms
+                if r.samples or r.stats
+            ],
             "warnings": list(self.warnings),
         }
 
@@ -171,7 +264,17 @@ def plan_restore(
         plan = raw.get("plan") or {}
         if not isinstance(plan, dict):
             raise BackupInvalid(f"Room '{name}': plan is malformed")
-        rooms.append(RestoreRoom(name=name, data=data, plan=clean_plan(plan, name), target_id=target))
+        samples, bad_samples = _read_samples(raw.get("samples"))
+        stats, bad_days = _read_stats(raw.get("stats"))
+        if bad_samples:
+            warnings.append(f"Room '{name}': {bad_samples} invalid learned data entries skipped")
+        if bad_days:
+            warnings.append(f"Room '{name}': {bad_days} invalid heating statistics entries skipped")
+        rooms.append(
+            RestoreRoom(
+                name=name, data=data, plan=clean_plan(plan, name), target_id=target, samples=samples, stats=stats
+            )
+        )
 
     remove: list[str] = []
     keep: dict[str, dict[str, str]] = {}
