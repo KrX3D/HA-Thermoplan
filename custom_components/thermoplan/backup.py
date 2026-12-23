@@ -19,6 +19,7 @@ from .model import (
     MAX_STATS_DAYS,
     Settings,
     StoreData,
+    check_settings,
     schedule_from_dict,
     schedule_to_dict,
     settings_from_dict,
@@ -213,6 +214,7 @@ def plan_restore(
 
     try:
         settings = settings_from_dict(payload.get("settings") or {})
+        check_settings(settings)
     except (KeyError, TypeError, ValueError, AttributeError) as err:
         raise BackupInvalid(f"Settings are malformed: {err}") from err
     if settings.away_profile is not None and settings.away_profile not in profiles:

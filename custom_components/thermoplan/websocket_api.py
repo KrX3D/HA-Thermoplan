@@ -20,6 +20,7 @@ from .model import (
     CUTOFF_ROOM,
     OFF_FIXED,
     OFF_HVAC,
+    check_settings,
     schedule_from_dict,
     settings_from_dict,
 )
@@ -144,6 +145,7 @@ async def ws_set_room_plan(hass, connection, msg, controller) -> None:
 async def ws_set_settings(hass, connection, msg, controller) -> None:
     try:
         settings = settings_from_dict(msg["settings"])
+        check_settings(settings)
     except (KeyError, TypeError, ValueError) as err:
         connection.send_error(msg["id"], "invalid", f"Malformed settings: {err}")
         return

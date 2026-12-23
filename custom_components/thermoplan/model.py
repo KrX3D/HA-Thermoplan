@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, fields
+from datetime import time
+from math import isfinite
 from typing import Any
 
 from .engine.schedule import Block, Schedule
+from .engine.season import valid_month_day
 
 
 @dataclass
@@ -164,6 +168,42 @@ def settings_to_dict(s: Settings) -> dict[str, Any]:
         "notify_service": s.notify_service,
         "features": {k: dict(v) for k, v in s.features.items()},
     }
+
+
+def _fits(value: Any, default: Any) -> bool:
+    """Whether ``value`` can stand in for ``default``; a default of None is an optional entity id."""
+    if default is None:
+        return value is None or isinstance(value, str)
+    if isinstance(default, (bool, str)):
+        return isinstance(value, type(default))
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value)
+
+
+def check_settings(settings: Settings) -> None:
+    """Raise ``ValueError`` for values the controller cannot work with.
+
+    For new settings (editor, restore) only: stored ones are loaded unchecked, so an old bad value
+    never blocks the setup.
+    """
+    for name in ("season_start", "season_end"):
+        if not valid_month_day(value := getattr(settings, name)):
+            raise ValueError(f"{name} is not a [month, day] date: {value!r}")
+    try:
+        time.fromisoformat(settings.away_reset_time)
+    except (TypeError, ValueError) as err:
+        raise ValueError(f"away_reset_time is not a time: {settings.away_reset_time!r}") from err
+    service = settings.notify_service
+    if service and not (isinstance(service, str) and re.fullmatch(r"(notify|persistent_notification)\.\w+", service)):
+        raise ValueError(f"notify_service is not a notify service: {service!r}")
+    groups = [(name, settings.feature(name), defaults) for name, defaults in FEATURE_DEFAULTS.items()]
+    cutoff_defaults = vars(CutoffSettings())
+    if settings.cutoff.threshold is not None:
+        cutoff_defaults["threshold"] = 0.0  # an optional number, not an entity id
+    groups.append(("cutoff", vars(settings.cutoff), cutoff_defaults))
+    for group, values, defaults in groups:
+        for key, default in defaults.items():
+            if not _fits(values[key], default):
+                raise ValueError(f"{group}.{key} has an invalid value: {values[key]!r}")
 
 
 def settings_from_dict(s: dict[str, Any]) -> Settings:

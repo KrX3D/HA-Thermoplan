@@ -1500,3 +1500,31 @@ async def test_fan_unavailable_is_warned_and_released_when_switched_off(hass, ha
     await hass.async_block_till_done()
     assert sent() == [("turn_off", {})]
     assert controller.data.state.fan_on_by_us == []
+
+
+async def test_services_respect_user_permissions(hass, hass_storage, hass_read_only_user, hass_admin_user):
+    from homeassistant.core import Context
+    from homeassistant.exceptions import Unauthorized, UnknownUser
+
+    hass.states.async_set(ROOM, "heat", {"temperature": 15})
+    async_mock_service(hass, "climate", "set_temperature")
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    controller = (await _setup(hass, hass_storage)).runtime_data
+    calls = [
+        ("hold", {"temperature": 25}), ("hold", {"rooms": ["Test room"], "temperature": 25}), ("boost", {}),
+        ("cancel_hold", {}), ("set_profile", {"profile": "Home"}), ("set_away", {"days": 3}),
+    ]
+    for service, data in calls:
+        with pytest.raises(Unauthorized):
+            await hass.services.async_call(
+                DOMAIN, service, data, blocking=True, context=Context(user_id=hass_read_only_user.id)
+            )
+    with pytest.raises(UnknownUser):
+        await hass.services.async_call(DOMAIN, "boost", {}, blocking=True, context=Context(user_id="gone"))
+    assert not controller.holds and not controller.away_active
+
+    for context in (Context(user_id=hass_admin_user.id), Context()):  # Context() = an automation
+        for service, data in calls:
+            await hass.services.async_call(DOMAIN, service, data, blocking=True, context=context)
+        assert controller.away_active
+        await hass.services.async_call(DOMAIN, "set_away", {"days": 0}, blocking=True, context=context)
