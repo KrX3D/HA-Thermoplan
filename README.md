@@ -109,7 +109,7 @@ show_reset: true      # "Reset manual changes and holds" button
 
 ### Backup and restore
 
-On the *Import / Export* tab, *Export* downloads profiles, schedules, rooms with their plans and all settings (including presence rules) as a JSON file. Learned data, heating statistics and the log are not included. *Restore from a file* shows a preview first and then replaces profiles, schedules, plans and settings with the file. Rooms are matched by id (same installation), then by main thermostat, and created otherwise; rooms that are not in the file are kept unless *Remove rooms that are not in the file* is ticked. Thermostats that do not exist on this instance are listed as warnings.
+On the *Import / Export* tab, *Export* downloads profiles, schedules, rooms with their plans and all settings (including presence rules) as a JSON file. Tick *Include learned data and heating statistics* to take those along too, e.g. when moving to a new Home Assistant; the log is not included. *Restore from a file* shows a preview first and then replaces profiles, schedules, plans and settings with the file. Rooms are matched by id (same installation), then by main thermostat, and created otherwise; rooms that are not in the file are kept unless *Remove rooms that are not in the file* is ticked. Learned data and heating statistics in the file are added to what is already there (the newest 40 learned measurements per room, and for a day in both the larger number). Thermostats that do not exist on this instance are listed as warnings. Deleting a room also deletes its learned data and statistics.
 
 ### Migrating from Schedy
 

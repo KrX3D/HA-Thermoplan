@@ -198,6 +198,7 @@ const hass = {
         rooms_updated: data.rooms.slice(0, 2).map((r) => r.name), rooms_created: ["Guest room"],
         rooms_removed: msg.remove_rooms ? data.rooms.slice(2).map((r) => r.name) : [],
         rooms_kept: msg.remove_rooms ? [] : data.rooms.slice(2).map((r) => r.name),
+        history: [{ room: data.rooms[0].name, samples: 40, days: 212 }, { room: data.rooms[1].name, samples: 23, days: 212 }],
         warnings: ["Room 'Guest room': climate.better_thermostat_guest does not exist here"],
       };
     }

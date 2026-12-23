@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN
 
-from .model import RoomConfig
+from .model import MAX_STATS_DAYS, RoomConfig
 from .runtime import local_now
 
 
@@ -69,7 +69,7 @@ class HeatingStatsMixin:
         if changed and (self._stats_saved is None or now - self._stats_saved >= timedelta(minutes=10)):
             self._stats_saved = now
             for days in self.data.stats.values():
-                for old in sorted(days)[:-800]:
+                for old in sorted(days)[:-MAX_STATS_DAYS]:
                     del days[old]
             await self._store.async_save(self.data)
 

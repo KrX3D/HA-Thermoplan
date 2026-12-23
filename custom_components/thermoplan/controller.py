@@ -39,7 +39,7 @@ from .model import (
     settings_to_dict,
     store_to_dict,
 )
-from .backup import RestorePlan, build_export
+from .backup import RestorePlan, build_export, forget_rooms, merge_history
 from .const import DOMAIN, HOLD_MAX_OFFSET, HOLD_MAX_TEMP, HOLD_MIN_TEMP
 from .schedy_import import ImportResult
 from .store import LogStore, ThermoplanStore
@@ -190,6 +190,8 @@ class Controller(
             for sub in self.entry.subentries.values()
             if sub.subentry_type == "room"
         }
+        # Rooms can also be deleted on Home Assistant's integration page, without async_delete_room.
+        forget_rooms(self.data, self.rooms)
         for room in self.rooms.values():
             self.runtime[room.id] = RoomRuntime(cutoff=self._make_cutoff(self._cutoff_for(room)))
         self.models = {room.id: self._fit(room.id) for room in self.rooms.values()}
@@ -530,6 +532,8 @@ class Controller(
     async def async_delete_room(self, room_id: str) -> None:
         self.log(f"Room '{self.rooms[room_id].name if room_id in self.rooms else room_id}' deleted")
         self.data.room_plans.pop(room_id, None)
+        self.data.learning.pop(room_id, None)
+        self.data.stats.pop(room_id, None)
         await self._store.async_save(self.data)
         self.hass.config_entries.async_remove_subentry(self.entry, room_id)
 
@@ -601,9 +605,11 @@ class Controller(
             if r.id in self.entry.subentries
         ]
 
-    def export(self) -> dict:
-        """Profiles, schedules, rooms with plans and settings as one JSON document."""
-        return build_export(self.data, self.room_list(), dt_util.now().isoformat(timespec="seconds"))
+    def export(self, include_history: bool = False) -> dict:
+        """Profiles, schedules, rooms with plans and settings (and learned data, statistics) as one JSON document."""
+        return build_export(
+            self.data, self.room_list(), dt_util.now().isoformat(timespec="seconds"), include_history
+        )
 
     def restore_warnings(self, plan: RestorePlan) -> list[str]:
         """Thermostats in the file that do not exist here (e.g. on a test instance)."""
@@ -638,13 +644,16 @@ class Controller(
             if room.target_id:
                 updates.append((room.target_id, room.name, room.data))
                 plans[room.target_id] = dict(room.plan)
+                merge_history(data, room.target_id, room)
             else:
                 subentry = ConfigSubentry(
                     data=MappingProxyType(room.data), subentry_type="room", title=room.name, unique_id=None
                 )
                 new_subentries.append(subentry)
                 plans[subentry.subentry_id] = dict(room.plan)
+                merge_history(data, subentry.subentry_id, room)
         data.room_plans = plans
+        forget_rooms(data, plans)  # the removed rooms
         await self._store.async_save(data)
 
         # Every subentry change reloads the entry, which then picks up the saved store.

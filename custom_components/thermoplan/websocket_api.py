@@ -416,13 +416,16 @@ def _validate_room(data: dict) -> dict:
         raise ValueError(str(err)) from err
 
 
-@websocket_api.websocket_command({vol.Required("type"): "thermoplan/export"})
+@websocket_api.websocket_command(
+    {vol.Required("type"): "thermoplan/export", vol.Optional("include_history", default=False): bool}
+)
 @websocket_api.require_admin
 @websocket_api.async_response
 @_with_controller
 async def ws_export(hass, connection, msg, controller) -> None:
-    controller.log("Configuration exported")
-    connection.send_result(msg["id"], controller.export())
+    history = msg["include_history"]
+    controller.log("Configuration exported" + (" with learned data and heating statistics" if history else ""))
+    connection.send_result(msg["id"], controller.export(history))
 
 
 @websocket_api.websocket_command(
