@@ -7,7 +7,9 @@ from datetime import datetime, timedelta
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 
 from .engine import learning as learn
+from .engine.accuracy import MAX_HEATUPS, HeatUp, judge
 from .engine.adjust import adjust
+from .engine.decision import Reason
 from .engine.schedule import Schedule, next_change, next_switch
 from .model import RoomConfig
 from .runtime import LEARN_SETTLE, RoomRuntime
@@ -188,6 +190,55 @@ class LearningMixin:
         rt.preheat_minutes = round(lead)
         rt.preheat_start = rt.next_at - timedelta(minutes=min(lead + 5, float(cfg["max_lead"])))
 
+    def _heatup_blocked(self, room: RoomConfig, rt: RoomRuntime, target: float) -> str | None:
+        """Why the room is not heated to the preheating target right now; None when it is."""
+        if rt.learn_paused is not None:
+            return rt.learn_paused
+        decision = rt.decision
+        if decision.reason not in (Reason.SCHEDULE, Reason.DEFAULT):
+            return str(decision.reason).replace("_", " ")
+        if decision.target < target:
+            return "the target was lowered"
+        state = self.hass.states.get(room.climates[0])
+        return "thermostat off" if state is not None and state.state == "off" else None
+
+    async def _track_heatup(self, room: RoomConfig, rt: RoomRuntime, now: datetime) -> None:
+        """Compare each preheating with when the room really was warm (needs this evaluation's decision)."""
+        if not self._learning_active(room):
+            rt.heatup = None
+            return
+        current = self.room_temperature(room)
+        held = rt.learn_state
+        started = held is not None and held["kind"] == "preheat" and held["start"] == now
+        run, record = rt.heatup, None
+        if run is not None:
+            record = run.update(now, current, self._heatup_blocked(room, rt, run.target))
+            if record is None and run.dropped is None and started:
+                record = run.end(now, "preheating for the next block started")
+            if record is not None or run.dropped is not None:
+                rt.heatup = None
+        if started:
+            rt.heatup = HeatUp(
+                now, held["until"].replace(second=0, microsecond=0), held["target"], held["lead"], current, self._outdoor_any(room)
+            )
+            # never really started (window open, cutoff, ...): _heatup_blocked drops it after a few minutes
+            rt.heatup.update(now, current, self._heatup_blocked(room, rt, held["target"]))
+        if record is None:
+            if run is not None and run.dropped is not None and run.blocked_since != run.start:
+                self.log(f"Preheating for {run.due:%H:%M} not rated: {run.dropped}", room.name, kind="learning")
+            return
+        entry = self.data.learning.setdefault(room.id, {"samples": []})
+        entry["heatups"] = [*entry.get("heatups", []), record][-MAX_HEATUPS:]
+        rated = judge(record)
+        if rated["offset"] is None:
+            text = f"{record['target']:g} °C not reached for {run.due:%H:%M}, last {record['t_end']:g} °C (planned {record['planned']} min)"
+        else:
+            offset = rated["offset"]
+            when = "at the start of the block" if offset == 0 else f"{abs(offset)} min {'after' if offset > 0 else 'before'} {run.due:%H:%M}"
+            text = f"warm {when} (planned {record['planned']} min, took {rated['actual']} min)"
+        self.log(f"Preheating result: {text}", room.name, kind="learning")
+        await self._store.async_save(self.data)
+
     def learning_overview(self) -> dict:
         """Everything the Learning tab shows."""
         cfg = self.data.settings.feature("learning")
@@ -204,6 +255,7 @@ class LearningMixin:
                 "state": self.runtime[room.id].learning, "note": self.runtime[room.id].learn_note,
                 "samples": list(reversed(self.data.learning.get(room.id, {}).get("samples", [])))[:15],
                 "all_samples": self.data.learning.get(room.id, {}).get("samples", []),
+                "heatups": [judge(r) for r in reversed(self.data.learning.get(room.id, {}).get("heatups", []))],
                 "thermostats": room.climates, "room_temperature": self.room_temperature(room),
             })
         events = [e for e in reversed(self.events) if e.get("kind") == "learning"][:30]
@@ -215,6 +267,7 @@ class LearningMixin:
                 self.data.learning.pop(rid, None)
                 self.models[rid] = learn.Model(None, None, 0, 0)
                 self.runtime[rid].learn_state = None
+                self.runtime[rid].heatup = None
                 self.runtime[rid].tracker = learn.SegmentTracker()
         self.log("Learning reset" + (f" for {self.rooms[room_id].name}" if room_id in self.rooms else " for all rooms"), kind="learning")
         await self._store.async_save(self.data)

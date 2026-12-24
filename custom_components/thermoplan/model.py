@@ -101,7 +101,8 @@ class StoreData:
     room_plans: dict[str, dict[str, str]] = field(default_factory=dict)
     settings: Settings = field(default_factory=Settings)
     state: State = field(default_factory=State)
-    # room id -> {"samples": [Sample dicts]}; what was learned about how fast rooms heat and cool
+    # room id -> {"samples": [Sample dicts], "heatups": [results of preheating, see engine.accuracy]};
+    # what was learned about how fast rooms heat and cool, and how well preheating worked
     learning: dict[str, dict] = field(default_factory=dict)
     # room id -> {"YYYY-MM-DD": minutes of heating}; kept long term for the heating statistics
     stats: dict[str, dict[str, float]] = field(default_factory=dict)

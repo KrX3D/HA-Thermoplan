@@ -189,3 +189,10 @@ def test_restore_persons_from_new_and_old_files():
     del config["settings"]["person_entities"]
     config["settings"]["person_entity"] = "person.a"
     assert plan_restore(config, ROOMS, {}).settings.person_entities == ["person.a"]
+
+
+def test_restored_history_keeps_the_preheating_results():
+    plan = plan_restore(_history_export([_sample("2026-10-01T08:00:00")], {}), ROOMS, {})
+    data = StoreData(learning={"r1": {"samples": [], "heatups": [{"due": "x"}]}})
+    merge_history(data, "r1", plan.rooms[0])
+    assert data.learning["r1"]["heatups"] == [{"due": "x"}] and len(data.learning["r1"]["samples"]) == 1

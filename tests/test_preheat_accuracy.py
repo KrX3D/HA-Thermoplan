@@ -1,0 +1,79 @@
+"""Preheating results: planned and actual time of each heat-up."""
+
+from datetime import datetime, timedelta
+
+import pytest
+
+pytest.importorskip("homeassistant")
+
+from pytest_homeassistant_custom_component.common import async_mock_service  # noqa: E402
+
+from custom_components.thermoplan import controller as controller_module  # noqa: E402
+from custom_components.thermoplan.engine.learning import Model  # noqa: E402
+from custom_components.thermoplan.engine.schedule import Block, Schedule  # noqa: E402
+
+from test_controller import ROOM, _setup  # noqa: E402
+
+DAY = datetime(2026, 12, 24)
+
+
+@pytest.fixture
+async def room(hass, hass_storage, monkeypatch):
+    """A room that is preheated for 07:00; ``at(hour, minute, temperature)`` evaluates at that time."""
+    clock = [DAY.replace(hour=5)]
+    monkeypatch.setattr(controller_module, "local_now", lambda: clock[0])
+    hass.states.async_set(ROOM, "heat", {"temperature": 18, "current_temperature": 18})
+    async_mock_service(hass, "climate", "set_temperature")
+    controller = (await _setup(hass, hass_storage)).runtime_data
+    controller._started_at = DAY
+    controller.data.settings.features = {"learning": {"enabled": True}}
+    room_id = next(iter(controller.rooms))
+    controller.data.schedules["s"] = Schedule("s", {DAY.weekday(): (Block(0, 420, 18.0), Block(420, 1440, 21.0))}, None)
+    controller.data.room_plans[room_id] = {"Home": "s"}
+    controller.models[room_id] = Model(k=None, power=0.06, n_heat=5, n_idle=0)  # 18 -> 21 °C in 50 min
+
+    async def at(hour, minute, temperature, **attrs):
+        clock[0] = DAY.replace(hour=hour, minute=minute)
+        hass.states.async_set(ROOM, "heat", {"temperature": 21, "current_temperature": temperature, **attrs})
+        await hass.async_block_till_done()
+        await controller.async_evaluate()
+
+    controller.at = at
+    controller.results = lambda: controller.learning_overview()["rooms"][0]["heatups"]
+    controller.messages = lambda: [e["message"] for e in controller.events if e.get("kind") == "learning"]
+    return controller
+
+
+async def test_preheating_result_is_stored_and_logged(room):
+    await room.at(6, 0, 18)
+    assert not any(rt.heatup for rt in room.runtime.values())
+    await room.at(6, 5, 18)  # 50 min + 5 min reserve before 07:00
+    await room.at(6, 40, 20)
+    assert room.results() == []
+    await room.at(7, 25, 20.8)
+    [result] = room.results()
+    assert (result["result"], result["planned"], result["actual"], result["offset"]) == ("late", 50, 80, 25)
+    assert result["due"] == "2026-12-24T07:00:00" and result["left"] is None
+    assert "Preheating result: warm 25 min after 07:00 (planned 50 min, took 80 min)" in room.messages()
+    await room.at(7, 26, 21)
+    assert len(room.results()) == 1
+
+    await room.async_reset_learning()
+    assert room.results() == []
+
+
+async def test_open_window_is_not_rated(room):
+    await room.at(6, 5, 18)
+    await room.at(6, 20, 18.5, window_open=True)
+    await room.at(6, 25, 18.5, window_open=True)
+    await room.at(7, 0, 21)
+    assert room.results() == []
+    assert "Preheating for 07:00 not rated: window open" in room.messages()
+
+
+async def test_preheating_that_never_heated_is_ignored(room):
+    room.data.settings.season_start, room.data.settings.season_end = (3, 1), (4, 1)
+    await room.at(6, 5, 18)
+    await room.at(6, 10, 18)
+    await room.at(6, 50, 21)
+    assert room.results() == [] and not any("not rated" in m for m in room.messages())

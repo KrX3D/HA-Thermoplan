@@ -127,7 +127,7 @@ def merge_history(data: StoreData, room_id: str, room: RestoreRoom) -> None:
         mine = data.learning.get(room_id, {}).get("samples", [])
         by_end = {(s["at"], s["kind"]): s for s in [*room.samples, *mine]}
         newest = sorted(by_end.values(), key=lambda s: datetime.fromisoformat(s["at"]).timestamp())
-        data.learning[room_id] = {"samples": newest[-MAX_SAMPLES:]}
+        data.learning[room_id] = {**data.learning.get(room_id, {}), "samples": newest[-MAX_SAMPLES:]}
     if room.stats:
         days = dict(data.stats.get(room_id, {}))
         for day, minutes in room.stats.items():

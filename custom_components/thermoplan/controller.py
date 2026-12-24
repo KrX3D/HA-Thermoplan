@@ -881,6 +881,7 @@ class Controller(
         )
         decision = self._protect_from_frost(room, rt, now, decision)
         rt.decision = decision
+        await self._track_heatup(room, rt, now)
         rt.current_event = None
         key = (str(decision.reason), decision.target, decision.hold)
         if key != rt.logged:

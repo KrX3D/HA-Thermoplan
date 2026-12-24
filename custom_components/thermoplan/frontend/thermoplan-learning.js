@@ -1,5 +1,6 @@
 // Learning tab: adaptive preheating and coasting, and what was learned about each room.
 import { addStrings, h, errText } from "./thermoplan-common.js";
+import { heatupSummary, heatupText } from "./thermoplan-learning-logic.js";
 import { card, fieldRow, featureCard, toggle, saveBar } from "./thermoplan-settings.js";
 
 addStrings(
@@ -17,6 +18,11 @@ addStrings(
     ln_copy: "Copy all data", ln_copied: "Copied to the clipboard", ln_copy_failed: "Could not copy",
     ln_reset: "Reset learning", ln_reset_all: "Reset all", ln_confirm: "Delete everything learned?", ln_no_events: "Nothing yet.",
     ln_kind_heat: "Heating", ln_kind_idle: "Cooling", ln_col_when: "When", ln_col_kind: "Type", ln_col_dur: "Duration", ln_col_delta: "Change", ln_col_rate: "Speed", ln_col_out: "Outdoor",
+    ln_acc_title: "Was preheating on time?", ln_acc_summary: "{n} of {total} on time", ln_acc_none: "No preheating finished yet.",
+    ln_acc_help: "On time means at most 15 minutes before or 10 minutes after the block starts; 0.2 °C below the target counts as warm. Heat-ups that were interrupted (e.g. by an open window or a manual change) are not listed.",
+    ln_acc_due: "Block starts", ln_acc_reached: "Warm at", ln_acc_heatup: "Heat-up", ln_acc_planned: "Planned", ln_acc_actual: "Actual", ln_acc_result: "Result",
+    ln_acc_on_time: "On time", ln_acc_early: "Too early", ln_acc_late: "Too late", ln_acc_missed: "Not reached",
+    ln_acc_before: "{n} min before", ln_acc_after: "{n} min after", ln_acc_missing: "{n} °C missing", ln_acc_left: "started only {n} min before",
     ln_per_hour: "°C/h", ln_min: "min", ln_no_rooms: "No rooms yet.",
     ln_room_title: "Learning (preheating / coasting)", ln_room_help: "Let this room take part in adaptive heating. Needs the global switch on the Learning tab.",
   },
@@ -34,6 +40,11 @@ addStrings(
     ln_copy: "Alle Daten kopieren", ln_copied: "In die Zwischenablage kopiert", ln_copy_failed: "Kopieren nicht möglich",
     ln_reset: "Gelerntes zurücksetzen", ln_reset_all: "Alles zurücksetzen", ln_confirm: "Alles Gelernte löschen?", ln_no_events: "Noch nichts.",
     ln_kind_heat: "Aufheizen", ln_kind_idle: "Abkühlen", ln_col_when: "Wann", ln_col_kind: "Art", ln_col_dur: "Dauer", ln_col_delta: "Änderung", ln_col_rate: "Tempo", ln_col_out: "Außen",
+    ln_acc_title: "War das Vorheizen pünktlich?", ln_acc_summary: "{n} von {total} pünktlich", ln_acc_none: "Noch kein Vorheizen abgeschlossen.",
+    ln_acc_help: "Pünktlich heißt höchstens 15 Minuten vor oder 10 Minuten nach Beginn des Blocks; 0,2 °C unter dem Ziel zählen als warm. Unterbrochene Aufheizvorgänge (z. B. durch ein offenes Fenster oder eine Änderung von Hand) werden nicht aufgeführt.",
+    ln_acc_due: "Blockbeginn", ln_acc_reached: "Warm um", ln_acc_heatup: "Aufheizen", ln_acc_planned: "Geplant", ln_acc_actual: "Tatsächlich", ln_acc_result: "Ergebnis",
+    ln_acc_on_time: "Pünktlich", ln_acc_early: "Zu früh", ln_acc_late: "Zu spät", ln_acc_missed: "Nicht erreicht",
+    ln_acc_before: "{n} Min. vorher", ln_acc_after: "{n} Min. danach", ln_acc_missing: "{n} °C fehlten", ln_acc_left: "erst {n} Min. vorher gestartet",
     ln_per_hour: "°C/Std.", ln_min: "Min.", ln_no_rooms: "Noch keine Räume.",
     ln_room_title: "Lernen (Vorheizen / Auslaufen)", ln_room_help: "Diesen Raum am adaptiven Heizen teilnehmen lassen. Braucht den globalen Schalter im Tab Lernen.",
   },
@@ -46,9 +57,11 @@ export const LEARNING_STYLE = `
   .ln-badge { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 0.8em; background: var(--secondary-background-color); color: var(--secondary-text-color); }
   .ln-badge.on { background: var(--success-color, #2e7d32); color: #fff; }
   .ln-badge.act { background: #7e57c2; color: #fff; }
+  .ln-badge.warn { background: var(--warning-color, #b26a00); color: #fff; }
+  .ln-sub { margin: 14px 0 0; font-weight: 500; }
   .ln-table { width: 100%; border-collapse: collapse; font-size: 0.9em; margin-top: 6px; }
   .ln-table th { text-align: left; font-weight: 400; color: var(--secondary-text-color); padding: 4px 6px; }
-  .ln-table td { padding: 5px 6px; border-top: 1px solid var(--divider-color); }
+  .ln-table td { text-align: left; padding: 5px 6px; border-top: 1px solid var(--divider-color); }
   .ln-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
   .ln-head h3 { margin: 0; }
   @media (max-width: 640px) { .ln-table { display: block; overflow-x: auto; } }
@@ -88,6 +101,22 @@ export function renderLearning({ state, T, getHass, load, render }) {
     saveBar(state, "learning", cfg, T("ln_save"), save));
 
   const time = (iso) => new Date(iso).toLocaleString(hass.language || undefined, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const clock = (iso) => new Date(iso).toLocaleTimeString(hass.language || undefined, { hour: "2-digit", minute: "2-digit" });
+  // planned and actual time of each preheating
+  const accuracy = (r) => {
+    const list = r.heatups || [];
+    if (!list.length && !(r.enabled && r.ready && cfg.enabled && cfg.preheat)) return [];
+    const title = h("div", { class: "ln-sub" }, T("ln_acc_title"), list.length ? ` ${heatupSummary(list, T)}` : "");
+    if (!list.length) return [title, h("div", { class: "empty" }, T("ln_acc_none"))];
+    const rows = list.slice(0, 10).map((x) => h("tr", {},
+      h("td", {}, time(x.due)), h("td", {}, x.reached ? clock(x.reached) : "–"),
+      h("td", {}, `${x.t_start.toFixed(1)} → ${x.target.toFixed(1)} °C`),
+      h("td", {}, `${x.planned} ${T("ln_min")}`), h("td", {}, x.actual != null ? `${x.actual} ${T("ln_min")}` : "–"),
+      h("td", {}, h("span", { class: `ln-badge ${x.result === "on_time" ? "on" : "warn"}` }, T(`ln_acc_${x.result}`)), " " + heatupText(x, T))));
+    return [title, h("p", { class: "help" }, T("ln_acc_help")), h("table", { class: "ln-table" },
+      h("thead", {}, h("tr", {}, ...["due", "reached", "heatup", "planned", "actual", "result"].map((k) => h("th", {}, T(`ln_acc_${k}`))))),
+      h("tbody", {}, ...rows))];
+  };
   const roomCard = (r) => {
     const status = !r.enabled ? h("span", { class: "ln-badge" }, T("ln_room_off"))
       : r.ready ? h("span", { class: "ln-badge on" }, T("ln_ready"))
@@ -106,7 +135,8 @@ export function renderLearning({ state, T, getHass, load, render }) {
       h("td", {}, `${(Math.abs(s.rate) * 60).toFixed(1)} ${T("ln_per_hour")}`), h("td", {}, s.t_out != null ? `${s.t_out.toFixed(1)} °C` : "–")));
     return h("div", { class: "card" },
       h("div", { class: "ln-head" }, h("h3", {}, r.name), status),
-      now, how, metrics,
+      now, how, metrics, ...accuracy(r),
+      r.samples.length ? h("div", { class: "ln-sub" }, T("ln_samples_title")) : null,
       r.samples.length ? h("table", { class: "ln-table" },
         h("thead", {}, h("tr", {}, ...["ln_col_when", "ln_col_kind", "ln_col_dur", "ln_col_delta", "ln_col_rate", "ln_col_out"].map((k) => h("th", {}, T(k))))),
         h("tbody", {}, ...rows)) : null,
