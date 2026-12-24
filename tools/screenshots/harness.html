@@ -175,11 +175,15 @@ const hass = {
     if (msg.type === "thermoplan/get_learning") {
       const at = (h, m) => new Date(Date.now() - h * 3600000).toISOString().slice(0, 19);
       const samples = (list) => list.map(([hours, kind, minutes, delta, tout]) => ({ kind, minutes, delta, t_avg: 19, t_out: tout, rate: delta / minutes, at: at(hours) }));
+      // [hours ago, planned, actual, minutes after the block start, from, to, result, last temperature]
+      const heatups = (list) => list.map(([hours, planned, actual, offset, from, to, result, last]) => ({
+        due: at(hours), reached: actual == null ? null : at(hours - offset / 60), planned, actual, offset, t_start: from, target: to, t_end: last ?? to, left: null, result }));
       return {
         settings: { enabled: true, preheat: true, coast: true, max_lead: 120, coast_margin: 0.3, min_samples: 3 },
         rooms: [
           { id: "r1", name: "Living room", enabled: true, k: 0.0021, power: 0.052, n_heat: 6, n_idle: 5, ready: true, outdoor: 6.2, example_minutes: 41, state: "preheat", note: "preheating for 18:00: about 47 min needed from 18.4 °C",
-            samples: samples([[3, "heat", 52, 2.1, 6], [10, "idle", 180, -1.6, 7], [27, "heat", 61, 2.4, 5], [34, "idle", 240, -2.0, 5], [51, "heat", 45, 1.8, 8]]) },
+            samples: samples([[3, "heat", 52, 2.1, 6], [10, "idle", 180, -1.6, 7], [27, "heat", 61, 2.4, 5], [34, "idle", 240, -2.0, 5], [51, "heat", 45, 1.8, 8]]),
+            heatups: heatups([[3, 47, 44, -8, 18.4, 21, "on_time"], [27, 52, 81, 24, 18.1, 21, "late"], [51, 40, 41, -4, 18.9, 21, "on_time"], [75, 58, 38, -25, 18, 21, "early"], [99, 61, null, null, 17.6, 21, "missed", 20.4]]) },
           { id: "r2", name: "Bedroom", enabled: true, k: null, power: 0.04, n_heat: 2, n_idle: 0, ready: false, outdoor: 6.2, example_minutes: 50, state: null, note: "",
             samples: samples([[8, "heat", 70, 2.3, 6], [30, "heat", 66, 2.0, 5]]) },
           { id: "r3", name: "Kitchen", enabled: false, k: null, power: null, n_heat: 0, n_idle: 0, ready: false, outdoor: 6.2, example_minutes: null, state: null, note: "", samples: [] },

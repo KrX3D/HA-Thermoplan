@@ -10,6 +10,7 @@ from typing import Any
 from homeassistant.util import dt as dt_util
 
 from .engine import learning as learn
+from .engine.accuracy import HeatUp
 from .engine.cutoff import OutdoorCutoff
 from .engine.decision import Decision
 from .engine.frost import FrostGuard
@@ -77,6 +78,7 @@ class RoomRuntime:
     learning: str | None = None  # "preheat" or "coast" while the learned model changes the target
     learn_note: str = ""
     learn_state: dict | None = None
+    heatup: HeatUp | None = None  # the preheating whose result is not known yet
     next_at: datetime | None = None  # next schedule switch of the schedule in use (within 24 h)
     next_target: float | None = None  # target after that switch (adjusted); None = off
     preheat_start: datetime | None = None  # when preheating started or is expected to start

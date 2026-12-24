@@ -64,6 +64,7 @@ def _room(controller: Controller, room_id: str, now: datetime) -> dict[str, Any]
         "device_window_open": controller.device_window_open(room),
         "model": None if model is None else {**asdict(model), "ready": model.ready(min_samples)},
         "learning_samples": learning.get("samples", [])[-SAMPLES:],
+        "preheat_results": learning.get("heatups", []),
         "learning_sample_count": len(learning.get("samples", [])),
         "stats": {day: stats[day] for day in sorted(stats)[-STATS_DAYS:]},
         "warnings": {k: v for k, v in controller.warnings.items() if k.startswith(f"{room_id}:")},
