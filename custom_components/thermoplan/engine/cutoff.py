@@ -21,7 +21,7 @@ class OutdoorCutoff:
     offset: float = 0.0
     threshold: float | None = None
     heating_allowed: bool = True
-    _since: datetime | None = None
+    since: datetime | None = None  # the reading has opposed the current state since
 
     def update(
         self, now: datetime, outdoor: float | None, target: float | None
@@ -35,13 +35,13 @@ class OutdoorCutoff:
         # The timer runs only while the reading opposes the current state.
         opposing = warm if self.heating_allowed else not warm
         if not opposing:
-            self._since = None
+            self.since = None
             return self.heating_allowed
 
-        if self._since is None:
-            self._since = now
+        if self.since is None:
+            self.since = now
         needed = self.off_after if self.heating_allowed else self.on_after
-        if now - self._since >= needed:
+        if now - self.since >= needed:
             self.heating_allowed = not self.heating_allowed
-            self._since = None
+            self.since = None
         return self.heating_allowed

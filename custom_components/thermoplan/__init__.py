@@ -90,7 +90,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await entry.runtime_data.async_flush_log()  # a reload must not lose the latest events
     await entry.runtime_data.async_save_stats()
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        entry.runtime_data.async_stop()  # first, so nothing changes or is saved after the final save
+        await entry.runtime_data.async_save_room_states()
+    return unloaded
 
 
 async def _async_reload(hass: HomeAssistant, entry: ConfigEntry) -> None:

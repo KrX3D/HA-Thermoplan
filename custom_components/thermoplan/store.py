@@ -48,6 +48,25 @@ class ThermoplanStore:
         await self._store.async_save(store_to_dict(data))
 
 
+class RoomStateStore:
+    """Running manual changes, open windows and outdoor cutoffs per room, see room_state.py."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self._store: Store[dict] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.rooms")
+
+    async def async_load(self) -> dict[str, dict]:
+        raw = await self._store.async_load()
+        rooms = raw.get("rooms") if isinstance(raw, dict) else None
+        return rooms if isinstance(rooms, dict) else {}
+
+    def schedule_save(self, rooms: Callable[[], dict[str, dict]]) -> None:
+        """Save shortly; Home Assistant also writes it when it shuts down."""
+        self._store.async_delay_save(lambda: {"rooms": rooms()}, 5)
+
+    async def async_save(self, rooms: dict[str, dict]) -> None:
+        await self._store.async_save({"rooms": rooms})
+
+
 class LogStore:
     """The Log tab's events, in their own file so the main store stays small."""
 

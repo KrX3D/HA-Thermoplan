@@ -185,7 +185,7 @@ class ThermostatMixin:
             self.hass.async_create_task(self.async_cancel_holds([room.id]))
             return
         if manual and rt.decision is not None and rt.decision.reason is not Reason.WINDOW:
-            rt.override = Override(local_now(), room.override_minutes)
+            rt.override = Override(local_now(), room.override_minutes, new.entity_id)
             self.log(
                 f"Manual change detected ({temp:g} °C on the thermostat, expected "
                 f"{'off' if rt.sent_off else rt.last_sent}); schedule paused for {room.override_minutes} min",
