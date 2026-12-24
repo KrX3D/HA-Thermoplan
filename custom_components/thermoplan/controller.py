@@ -42,7 +42,8 @@ from .model import (
 from .backup import RestorePlan, build_export, forget_rooms, merge_history
 from .const import DOMAIN, HOLD_MAX_OFFSET, HOLD_MAX_TEMP, HOLD_MIN_TEMP
 from .schedy_import import ImportResult
-from .store import LogStore, ThermoplanStore
+from .room_state import dump_room, restore_room
+from .store import LogStore, RoomStateStore, ThermoplanStore
 from .checks import WarningsMixin
 from .fans import FanMixin
 from .frost import FrostMixin
@@ -53,6 +54,7 @@ from .presence import PresenceMixin
 from .runtime import (  # Hold and local_now are imported from here by other modules and the tests
     EVAL_INTERVAL,
     LOG_MAX_EVENTS,
+    STARTUP_GRACE,
     Hold,
     RoomRuntime,
     local_now,
@@ -110,6 +112,9 @@ class Controller(
         self.season_active = False
         self._store = ThermoplanStore(hass)
         self._log_store = LogStore(hass)
+        self._room_store = RoomStateStore(hass)
+        self._room_states: dict[str, dict] = {}  # as last stored
+        self._stopped = False
         self._listeners: list[Callable[[], None]] = []
         self.events: deque[dict] = deque(maxlen=LOG_MAX_EVENTS)
         self._last_season: bool | None = None
@@ -186,7 +191,9 @@ class Controller(
     async def async_load(self) -> None:
         self.data = await self._store.async_load()
         self.events.extend(await self._log_store.async_load())  # earlier events, before this start
-        if self.data.state.active_profile not in self.data.profiles:
+        self._room_states = await self._room_store.async_load()
+        profile_gone = self.data.state.active_profile not in self.data.profiles
+        if profile_gone:
             self.data.state.active_profile = (
                 self.data.profiles[0] if self.data.profiles else None
             )
@@ -198,7 +205,12 @@ class Controller(
         # Rooms can also be deleted on Home Assistant's integration page, without async_delete_room.
         forget_rooms(self.data, self.rooms)
         for room in self.rooms.values():
-            self.runtime[room.id] = RoomRuntime(cutoff=self._make_cutoff(self._cutoff_for(room)))
+            cutoff = self._cutoff_for(room)
+            rt = self.runtime[room.id] = RoomRuntime(cutoff=self._make_cutoff(cutoff))
+            for part in restore_room(self._room_states.get(room.id, {}), room, cutoff, rt, local_now()):
+                self.log(f"Skipped unreadable stored state: {part}", room.name, logging.WARNING)
+            if profile_gone:
+                rt.override = None  # another profile applies now, which wins over manual changes
         self.models = {room.id: self._fit(room.id) for room in self.rooms.values()}
         self.holds = []
         for raw in self.data.state.holds:
@@ -239,10 +251,29 @@ class Controller(
 
     @callback
     def async_stop(self) -> None:
+        self._stopped = True
         self._cancel_presence_timer()
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
+
+    def _dump_rooms(self) -> dict[str, dict]:
+        return {room_id: raw for room_id, rt in self.runtime.items() if (raw := dump_room(rt))}
+
+    @callback
+    def _keep_room_states(self) -> None:
+        """Store manual changes, open windows and cutoffs when they changed since the last time."""
+        states = self._dump_rooms()
+        if states != self._room_states and not self._stopped:
+            self._room_states = states
+            self._room_store.schedule_save(self._dump_rooms)
+
+    async def async_save_room_states(self) -> None:
+        """Before a reload: the next controller reads them from the store."""
+        await self._room_store.async_save(self._dump_rooms())
+
+    def _starting(self, now: datetime) -> bool:
+        return self._started_at is None or now - self._started_at < STARTUP_GRACE
 
     # --- listeners for entities -----------------------------------------
 
@@ -643,6 +674,9 @@ class Controller(
         data.profiles = list(plan.profiles)
         data.schedules = dict(plan.schedules)
         data.settings = plan.settings
+        if data.state.active_profile != plan.active_profile:
+            for rt in self.runtime.values():
+                rt.override = None  # as in async_set_profile
         data.state.active_profile = plan.active_profile
         plans: dict[str, dict[str, str]] = dict(plan.keep)
         new_subentries: list[ConfigSubentry] = []
@@ -722,6 +756,7 @@ class Controller(
         self._check_bt_effect(now)
         await self._check_warnings(now)
         self._check_missing(now)
+        self._keep_room_states()
         await self._record_stats(now)
         self._notify()
 
@@ -833,6 +868,11 @@ class Controller(
         cutoff = self._cutoff_for(room)
         outdoor = self._outdoor(cutoff) if cutoff.enabled else None
         if cutoff.enabled:
+            if outdoor is not None:
+                rt.cutoff_restored = False
+            elif rt.cutoff_restored and not self._starting(now):
+                # Nothing could ever end a cutoff from before the start without an outdoor temperature.
+                rt.cutoff, rt.cutoff_restored = self._make_cutoff(cutoff), False
             rt.cutoff.update(now, outdoor, resolved.target)
         allowed = rt.cutoff.heating_allowed if cutoff.enabled else True
         limit = None
@@ -923,12 +963,18 @@ class Controller(
         """Log window changes and return whether the window should act on the thermostat now."""
         if not room.window_enabled or not room.window_sensors:
             rt.window_since = None
+            rt.window_open = []
             return False
-        open_names = [
-            (s.attributes.get("friendly_name") or s.entity_id)
-            for e in room.window_sensors
-            if (s := self.hass.states.get(e)) is not None and s.state == STATE_ON
-        ]
+        states = {e: self.hass.states.get(e) for e in room.window_sensors}
+        opened = [e for e, s in states.items() if s is not None and s.state == STATE_ON]
+        if not opened and self._starting(now):
+            # sensors often report late after a restart: a window that was open stays open until they do
+            opened = [
+                e for e in rt.window_open
+                if (s := states.get(e)) is None or s.state in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+            ]
+        rt.window_open = opened
+        open_names = [((s := states.get(e)) and s.attributes.get("friendly_name")) or e for e in opened]
         if open_names and rt.window_since is None:
             rt.window_since = now
             rt.window_notified = False

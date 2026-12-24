@@ -56,7 +56,7 @@ class Hold:
 
 @dataclass
 class RoomRuntime:
-    """Mutable per-room state that is not persisted."""
+    """Mutable per-room state; only the parts in room_state.py survive a restart."""
 
     cutoff: OutdoorCutoff
     last_sent: float | None = None
@@ -71,10 +71,12 @@ class RoomRuntime:
     current_event: dict | None = None  # decision event of this evaluation; commands attach to it
     off_noted: set = field(default_factory=set)
     cutoff_logged: bool | None = None
+    cutoff_restored: bool = False  # the cutoff state is from before the start and no outdoor reading came yet
     base_target: float | None = None  # scheduled target before adjustments
     adjustments: str = ""
     window_since: datetime | None = None
     window_notified: bool = False
+    window_open: list[str] = field(default_factory=list)  # the sensors that reported it open
     learning: str | None = None  # "preheat" or "coast" while the learned model changes the target
     learn_note: str = ""
     learn_state: dict | None = None
