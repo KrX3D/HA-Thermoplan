@@ -15,6 +15,12 @@ from .model import RoomConfig
 from .runtime import LEARN_SETTLE, RoomRuntime
 
 
+def _preheat_window(lead: float | None, cfg: dict) -> float:
+    """Minutes before the block at which preheating starts; ``lead`` None = the target is out of reach."""
+    longest = float(cfg["max_lead"])
+    return longest if lead is None else min(lead + 5, longest)
+
+
 class LearningMixin:
     """Part of the Controller; uses its ``hass``, ``data``, ``rooms``, ``runtime`` and ``log``."""
 
@@ -135,8 +141,15 @@ class LearningMixin:
         at = now + timedelta(minutes=minutes)
         if cfg["preheat"] and next_target > current_target + 0.5 and cur < next_target - 0.2 and model.ready(int(cfg["min_samples"])):
             lead = learn.time_to_reach(model, cur, next_target, outdoor)
-            if lead is not None and minutes <= min(lead + 5, float(cfg["max_lead"])):
-                note = f"preheating for {at:%H:%M}: about {lead:.0f} min needed from {cur:g} °C"
+            if minutes <= _preheat_window(lead, cfg):
+                if lead is None:
+                    note = (
+                        f"preheating for {at:%H:%M}: {next_target:g} °C is out of reach with the learned heating power "
+                        f"(room {cur:g} °C, outdoor {'?' if outdoor is None else f'{outdoor:g}'} °C), "
+                        f"so it starts as early as allowed ({cfg['max_lead']:g} min)"
+                    )
+                else:
+                    note = f"preheating for {at:%H:%M}: about {lead:.0f} min needed from {cur:g} °C"
                 rt.learn_state = {"kind": "preheat", "target": next_target, "until": at, "note": note, "start": now, "lead": lead}
                 rt.learning, rt.learn_note = "preheat", note
                 self.log(f"Preheating started: {note}", room.name, kind="learning")
@@ -185,10 +198,8 @@ class LearningMixin:
         ):
             return
         lead = learn.time_to_reach(model, cur, rt.next_target, self._outdoor_any(room))
-        if lead is None:
-            return
-        rt.preheat_minutes = round(lead)
-        rt.preheat_start = rt.next_at - timedelta(minutes=min(lead + 5, float(cfg["max_lead"])))
+        rt.preheat_minutes = None if lead is None else round(lead)
+        rt.preheat_start = rt.next_at - timedelta(minutes=_preheat_window(lead, cfg))
 
     def _heatup_blocked(self, room: RoomConfig, rt: RoomRuntime, target: float) -> str | None:
         """Why the room is not heated to the preheating target right now; None when it is."""
@@ -217,7 +228,7 @@ class LearningMixin:
                 record = run.end(now, "preheating for the next block started")
             if record is not None or run.dropped is not None:
                 rt.heatup = None
-        if started:
+        if started and held["lead"] is not None:  # without a predicted time there is nothing to rate
             rt.heatup = HeatUp(
                 now, held["until"].replace(second=0, microsecond=0), held["target"], held["lead"], current, self._outdoor_any(room)
             )
