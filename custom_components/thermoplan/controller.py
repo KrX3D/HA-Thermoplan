@@ -210,7 +210,6 @@ class Controller(
     @callback
     def async_start(self) -> None:
         self._started_at = local_now()
-        self._household = self._read_household()
         climate = {entity for room in self.rooms.values() for entity in room.climates}
         other: set[str] = set(self.data.settings.person_entities)
         for name in ("workday", "holiday", "free_calendar", "calendar_away", "forecast"):
@@ -236,6 +235,7 @@ class Controller(
         self.log(
             f"Started with {len(self.rooms)} room(s), profile '{self.data.state.active_profile}'"
         )
+        self._start_presence()
 
     @callback
     def async_stop(self) -> None:

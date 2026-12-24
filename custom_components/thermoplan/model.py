@@ -86,6 +86,9 @@ class State:
     off_by_us: list[str] = field(default_factory=list)  # room ids whose thermostat Thermoplan switched off
     holds: list[dict] = field(default_factory=list)  # running holds / boosts, see controller.Hold
     fan_on_by_us: list[str] = field(default_factory=list)  # fan entity ids Thermoplan turned on
+    # Presence rules, see presence.PresenceMixin: {"persons": [...], "state": last known household state,
+    # "pending": None | {"from": state before, "since": ISO datetime} while a delayed switch waits}
+    presence: dict[str, Any] = field(default_factory=dict)
 
 
 MAX_STATS_DAYS = 800  # days of heating statistics kept per room
