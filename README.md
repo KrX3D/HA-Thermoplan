@@ -133,7 +133,7 @@ logger:
 - Each decision is one entry; the command sent to the thermostat is shown beneath it. *Copy log* copies everything shown (one line per event, details indented).
 - Example lines: `Target 26 °C (was 27 °C): schedule (profile 'Home', schedule 'bedroom', block 00:00-07:00)`, `Sent climate.set_temperature {'temperature': 26.0} (thermostat was heat, target 27.0)`, `Manual change detected (21.5 °C on the thermostat, expected 22.0); schedule paused for 60 min`, `Profile changed from 'Home' to 'Away' (presence rule: person.alex changed from 'home' to 'not_home'); 2 manual change(s) cleared`.
 - Each room's target sensor has the attributes `reason`, `schedule_target`, `climate_entity` and `override_until`.
-- It also shows what comes next: `next_change` (time of the next switch in the schedule in use, within 24 h; empty outside the season or while away without an away profile), `next_target` (target after it, `null` = off), and with learning on `preheat_start` (when preheating starts, or started) and `preheat_minutes` (learned heat-up time). Card and panel show it as `17:00 → 21.5 °C · preheat 16:20`.
+- It also shows what comes next: `next_change` (time of the next switch in the schedule in use, within 24 h; empty outside the season or while away without an away profile), `next_target` (target after it, `null` = off), and with learning on `preheat_start` (when preheating starts, or started) and `preheat_minutes` (learned heat-up time; empty when the learned heating power is too low to reach the target, e.g. on a very cold day: preheating then starts as early as *Longest preheating* allows). Card and panel show it as `17:00 → 21.5 °C · preheat 16:20`.
 
 ### Windows and Better Thermostat
 

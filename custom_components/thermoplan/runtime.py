@@ -82,7 +82,7 @@ class RoomRuntime:
     next_at: datetime | None = None  # next schedule switch of the schedule in use (within 24 h)
     next_target: float | None = None  # target after that switch (adjusted); None = off
     preheat_start: datetime | None = None  # when preheating started or is expected to start
-    preheat_minutes: float | None = None  # learned minutes needed to reach the next target
+    preheat_minutes: float | None = None  # learned minutes needed to reach the next target; None if out of reach
     unavail_since: datetime | None = None
     unavailable_logged: set = field(default_factory=set)
     device_window: bool = False

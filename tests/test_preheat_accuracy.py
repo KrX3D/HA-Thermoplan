@@ -77,3 +77,20 @@ async def test_preheating_that_never_heated_is_ignored(room):
     await room.at(6, 10, 18)
     await room.at(6, 50, 21)
     assert room.results() == [] and not any("not rated" in m for m in room.messages())
+
+
+async def test_target_out_of_reach_preheats_as_early_as_allowed(room):
+    room_id = next(iter(room.rooms))
+    # 0.01 / 0.001 = 10 °C above outdoor at most, and without an outdoor temperature 10 °C is assumed: never 21 °C
+    room.models[room_id] = Model(k=0.001, power=0.01, n_heat=5, n_idle=5)
+    rt = room.runtime[room_id]
+    await room.at(4, 59, 18)
+    assert rt.learning is None
+    assert (rt.preheat_start, rt.preheat_minutes) == (DAY.replace(hour=5), None)
+    await room.at(5, 0, 18)  # 120 min (longest preheating) before 07:00
+    assert rt.learning == "preheat" and rt.decision.target == 21.0
+    assert (rt.preheat_start, rt.preheat_minutes) == (DAY.replace(hour=5), None)
+    [message] = [m for m in room.messages() if m.startswith("Preheating started")]
+    assert "21 °C is out of reach" in message and "as early as allowed (120 min)" in message
+    await room.at(7, 25, 21)
+    assert room.results() == []  # no predicted time to compare with
