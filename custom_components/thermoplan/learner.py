@@ -93,7 +93,7 @@ class LearningMixin:
         if sample is None:
             return
         entry = self.data.learning.setdefault(room.id, {"samples": []})
-        entry["samples"] = (entry["samples"] + [sample.to_dict()])[-learn.MAX_SAMPLES:]
+        entry["samples"] = learn.keep_newest([*entry["samples"], sample.to_dict()])
         self.models[room.id] = self._fit(room.id)
         what = "heated up" if sample.kind == learn.HEAT else "cooled down"
         self.log(

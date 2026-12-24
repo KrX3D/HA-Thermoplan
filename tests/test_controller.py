@@ -1429,6 +1429,27 @@ async def test_learns_a_normal_heat_up(hass, hass_storage):
     assert [s["kind"] for s in samples] == ["heat"]
 
 
+async def test_heat_ups_survive_a_summer_of_cool_downs(hass, hass_storage):
+    from custom_components.thermoplan.controller import local_now
+
+    controller, room = await _learning_room(hass, hass_storage)
+
+    def stored(kind, day, rate):
+        return {"kind": kind, "minutes": 60.0, "delta": rate * 60, "t_avg": 20.0, "t_out": 10.0, "rate": rate, "at": f"2026-{day}T08:00:00"}
+
+    heat = [stored("heat", f"03-{d:02}", 0.03) for d in range(1, 31)]
+    idle = [stored("idle", f"07-{d:02}", -0.01) for d in range(1, 31)] + [stored("idle", f"08-{d:02}", -0.01) for d in range(1, 11)]
+    controller.data.learning[room.id] = {"samples": [*heat, *idle]}
+    samples = await _heat_up(hass, controller, room, local_now(), 60)
+    assert samples[:-1] == [*heat, *idle]  # 30 and 40 kept: each kind has its own limit
+    assert samples[-1]["kind"] == "heat"
+    assert controller.models[room.id].n_heat == 31
+
+    controller.data.learning[room.id] = {"samples": [*heat, *heat, *idle]}
+    samples = await _heat_up(hass, controller, room, local_now(), 60)
+    assert [s["kind"] for s in samples].count("heat") == 40 and samples[-1]["kind"] == "heat"
+
+
 async def test_no_learning_while_the_real_thermostat_does_not_follow(hass, hass_storage):
     from custom_components.thermoplan.controller import local_now
 
