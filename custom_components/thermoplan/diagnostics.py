@@ -18,7 +18,6 @@ from .model import entity_references, settings_to_dict, schedule_to_dict
 
 LOG_EVENTS = 300  # newest events in the file
 STATS_DAYS = 14  # newest heating statistics days per room
-SAMPLES = 40  # newest learning samples per room
 
 # These files usually end up in public issues: hide who lives here, where they go and what is in
 # their calendar. Presence states "home"/"not_home" are not personal and stay readable.
@@ -63,7 +62,7 @@ def _room(controller: Controller, room_id: str, now: datetime) -> dict[str, Any]
         "room_temperature": controller.room_temperature(room),
         "device_window_open": controller.device_window_open(room),
         "model": None if model is None else {**asdict(model), "ready": model.ready(min_samples)},
-        "learning_samples": learning.get("samples", [])[-SAMPLES:],
+        "learning_samples": learning.get("samples", []),
         "preheat_results": learning.get("heatups", []),
         "learning_sample_count": len(learning.get("samples", [])),
         "stats": {day: stats[day] for day in sorted(stats)[-STATS_DAYS:]},
