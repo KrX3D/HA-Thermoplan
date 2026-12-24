@@ -15,6 +15,7 @@ from .engine.cutoff import OutdoorCutoff
 from .engine.decision import Decision
 from .engine.frost import FrostGuard
 from .engine.override import Override
+from .engine.schedule import Schedule
 
 # Every controller module logs under the controller's name, so existing logger settings keep working.
 LOGGER = logging.getLogger(f"{__package__}.controller")
@@ -78,6 +79,7 @@ class RoomRuntime:
     learning: str | None = None  # "preheat" or "coast" while the learned model changes the target
     learn_note: str = ""
     learn_state: dict | None = None
+    learn_schedule: Schedule | None = None  # the schedule learn_state was decided with
     heatup: HeatUp | None = None  # the preheating whose result is not known yet
     next_at: datetime | None = None  # next schedule switch of the schedule in use (within 24 h)
     next_target: float | None = None  # target after that switch (adjusted); None = off
