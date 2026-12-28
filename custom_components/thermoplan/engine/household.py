@@ -10,6 +10,11 @@ UNKNOWN = "unknown"
 _NO_STATE = {"", UNKNOWN, "unavailable"}
 
 
+def is_known(state: str) -> bool:
+    """Whether a household state says where the people are."""
+    return state.casefold() not in _NO_STATE
+
+
 def household_state(persons: Mapping[str, str | None]) -> tuple[str, list[str]]:
     """The common state of ``persons`` (entity id -> state, None = missing) and who is unknown.
 
