@@ -111,6 +111,14 @@ class LearningMixin:
         """Preheat before a warmer block or coast before a cooler one, when the model is ready."""
         cfg = self.data.settings.feature("learning")
         rt.learning, rt.learn_note = None, ""
+        held = rt.learn_state
+        if held and now < held["until"] and schedule != rt.learn_schedule:
+            # another profile or plan, or the schedule was edited: that block may not exist any more
+            preheating = held["kind"] == "preheat"
+            if preheating:
+                rt.heatup = None
+            rt.learn_state = None
+            self.log(f"{'Preheating' if preheating else 'Coasting'} stopped: the schedule in use changed", room.name, kind="learning")
         if not self._learning_active(room) or schedule is None or current_target is None:
             rt.learn_state = None
             return None
@@ -119,7 +127,7 @@ class LearningMixin:
         if held and now < held["until"]:
             rt.learning, rt.learn_note = held["kind"], held["note"]
             return held["target"], held["note"]
-        rt.learn_state = None
+        rt.learn_state, rt.learn_schedule = None, schedule
         model = self.models.get(room.id) or learn.Model(None, None, 0, 0)
         cur = self.room_temperature(room)
         if cur is None:

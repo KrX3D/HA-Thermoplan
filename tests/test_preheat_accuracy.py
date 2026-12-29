@@ -77,3 +77,68 @@ async def test_preheating_that_never_heated_is_ignored(room):
     await room.at(6, 10, 18)
     await room.at(6, 50, 21)
     assert room.results() == [] and not any("not rated" in m for m in room.messages())
+
+
+def _schedule(name, *blocks):
+    return Schedule(name, {DAY.weekday(): tuple(Block(*b) for b in blocks)}, None)
+
+
+async def _switch_profile(room, room_id):
+    room.data.profiles = ["Home", "Eco"]
+    room.data.schedules["eco"] = _schedule("eco", (0, 1440, 17.0))
+    room.data.room_plans[room_id]["Eco"] = "eco"
+    await room.async_set_profile("Eco")
+
+
+async def _change_plan(room, room_id):
+    room.data.schedules["eco"] = _schedule("eco", (0, 1440, 17.0))
+    await room.async_set_room_plan(room_id, {"Home": "eco"})
+
+
+async def _edit_schedule(room, room_id):
+    await room.async_set_schedule(_schedule("s", (0, 1440, 17.0)))
+
+
+@pytest.mark.parametrize("change", [_switch_profile, _change_plan, _edit_schedule])
+@pytest.mark.parametrize("kind", ["preheat", "coast"])
+async def test_a_change_of_the_schedule_in_use_ends_preheating_and_coasting(room, change, kind):
+    [(room_id, rt)] = room.runtime.items()
+    if kind == "coast":
+        room.data.schedules["s"] = _schedule("s", (0, 420, 21.0), (420, 1440, 18.0))
+        room.models[room_id] = Model(k=0.0001, power=0.06, n_heat=5, n_idle=5)
+    await room.at(6, 30, 18 if kind == "preheat" else 22)
+    assert (rt.learning, rt.target) == (kind, 21.0 if kind == "preheat" else 18.0)
+
+    await change(room, room_id)
+    assert (rt.learning, rt.learn_state, rt.heatup, rt.target) == (None, None, None, 17.0)
+    assert rt.next_target != 21.0
+    assert any("stopped: the schedule in use changed" in m for m in room.messages())
+    await room.at(7, 30, 21)
+    assert room.results() == []
+
+
+async def test_removing_the_plan_ends_preheating(room):
+    [(room_id, rt)] = room.runtime.items()
+    await room.at(6, 30, 18)
+    await room.async_set_room_plan(room_id, {})
+    assert (rt.learning, rt.learn_state, rt.heatup, rt.target) == (None, None, None, None)
+    assert "Preheating stopped: the schedule in use changed" in room.messages()
+
+
+async def test_preheating_goes_on_when_the_new_profile_uses_the_same_schedule(room):
+    [(room_id, rt)] = room.runtime.items()
+    room.data.profiles = ["Home", "Guests"]
+    room.data.room_plans[room_id]["Guests"] = "s"
+    await room.at(6, 30, 18)
+    await room.at(6, 31, 18)
+    held, heatup = rt.learn_state, rt.heatup
+    await room.async_set_profile("Guests")
+    assert rt.learn_state is held and rt.heatup is heatup and rt.target == 21.0
+
+
+async def test_preheating_is_planned_again_for_the_new_schedule(room):
+    [(room_id, rt)] = room.runtime.items()
+    await room.at(6, 30, 18)
+    await room.async_set_schedule(_schedule("s", (0, 435, 18.0), (435, 1440, 22.0)))
+    assert (rt.learning, rt.target) == ("preheat", 22.0)
+    assert rt.learn_state["until"] == rt.heatup.due == DAY.replace(hour=7, minute=15)
