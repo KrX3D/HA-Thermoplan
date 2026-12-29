@@ -15,6 +15,7 @@ from .engine.cutoff import OutdoorCutoff
 from .engine.decision import Decision
 from .engine.frost import FrostGuard
 from .engine.override import Override
+from .engine.schedule import Schedule
 
 # Every controller module logs under the controller's name, so existing logger settings keep working.
 LOGGER = logging.getLogger(f"{__package__}.controller")
@@ -56,7 +57,7 @@ class Hold:
 
 @dataclass
 class RoomRuntime:
-    """Mutable per-room state that is not persisted."""
+    """Mutable per-room state; only the parts in room_state.py survive a restart."""
 
     cutoff: OutdoorCutoff
     last_sent: float | None = None
@@ -71,18 +72,21 @@ class RoomRuntime:
     current_event: dict | None = None  # decision event of this evaluation; commands attach to it
     off_noted: set = field(default_factory=set)
     cutoff_logged: bool | None = None
+    cutoff_restored: bool = False  # the cutoff state is from before the start and no outdoor reading came yet
     base_target: float | None = None  # scheduled target before adjustments
     adjustments: str = ""
     window_since: datetime | None = None
     window_notified: bool = False
+    window_open: list[str] = field(default_factory=list)  # the sensors that reported it open
     learning: str | None = None  # "preheat" or "coast" while the learned model changes the target
     learn_note: str = ""
     learn_state: dict | None = None
+    learn_schedule: Schedule | None = None  # the schedule learn_state was decided with
     heatup: HeatUp | None = None  # the preheating whose result is not known yet
     next_at: datetime | None = None  # next schedule switch of the schedule in use (within 24 h)
     next_target: float | None = None  # target after that switch (adjusted); None = off
     preheat_start: datetime | None = None  # when preheating started or is expected to start
-    preheat_minutes: float | None = None  # learned minutes needed to reach the next target
+    preheat_minutes: float | None = None  # learned minutes needed to reach the next target; None if out of reach
     unavail_since: datetime | None = None
     unavailable_logged: set = field(default_factory=set)
     device_window: bool = False
