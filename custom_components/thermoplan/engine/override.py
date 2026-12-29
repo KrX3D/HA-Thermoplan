@@ -27,6 +27,7 @@ class Override:
 
     started: datetime
     minutes: int
+    entity: str | None = None  # the thermostat that was changed
 
     def active(self, now: datetime) -> bool:
         """Whether the override still holds off the schedule."""

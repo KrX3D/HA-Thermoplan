@@ -92,7 +92,7 @@ def _room(controller: Controller, room_id: str, now: datetime) -> dict[str, Any]
                 "heating_allowed": rt.cutoff.heating_allowed,
                 "offset": rt.cutoff.offset,
                 "threshold": rt.cutoff.threshold,
-                "since": _iso(rt.cutoff._since),  # noqa: SLF001
+                "since": _iso(rt.cutoff.since),
             },
             "learning": rt.learning,
             "learn_note": rt.learn_note,
