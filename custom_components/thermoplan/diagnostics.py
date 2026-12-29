@@ -129,12 +129,30 @@ def _room(controller: Controller, room_id: str, now: datetime) -> dict[str, Any]
     return out
 
 
+def _state(controller: Controller) -> dict[str, Any]:
+    out = vars(controller.data.state).copy()
+    presence = out["presence"]
+    if isinstance(presence, dict) and presence:
+        pending = presence.get("pending")
+        out["presence"] = {
+            "state": _plain_state(presence.get("state")),
+            "pending": {"from": _plain_state(pending.get("from")), "since": pending.get("since")}
+            if isinstance(pending, dict) else None,
+        }
+    return out
+
+
+def _plain_state(state: Any) -> Any:
+    """``home`` and ``not_home`` stay readable, zone names do not."""
+    return state if state in PLAIN_STATES else REDACTED
+
+
 def _settings(controller: Controller) -> dict[str, Any]:
     out = async_redact_data(settings_to_dict(controller.data.settings), SETTINGS_REDACT)
     for rule in out["presence_rules"]:  # zone names
         for key in ("state", "from_state"):
-            if rule.get(key) not in PLAIN_STATES:
-                rule[key] = REDACTED
+            if key in rule:
+                rule[key] = _plain_state(rule[key])
     return out
 
 
@@ -243,7 +261,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
         "profiles": data.profiles,
         "settings": _settings(controller),
         "schedules": {name: schedule_to_dict(s) for name, s in data.schedules.items()},
-        "state": vars(data.state).copy(),
+        "state": _state(controller),
         "rooms": [_room(controller, room_id, now) for room_id in controller.rooms],
         "entities": _entity_states(hass, controller),
         "log": _log(controller),
