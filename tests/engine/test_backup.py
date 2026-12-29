@@ -146,6 +146,14 @@ def test_history_is_merged_with_what_is_there():
     assert data.stats["r1"] == {"2026-10-29": 50.0, "2026-10-30": 90.0, "2026-10-31": 5.0}
 
 
+def test_restored_cool_downs_do_not_push_out_the_heat_ups():
+    heat = [_sample(f"2026-03-{d:02}T08:00:00") for d in range(1, 4)]
+    summer = [_sample(f"2026-07-{d:02}T{h:02}:00:00", kind="idle", delta=-1.2, rate=-0.02) for d in range(1, 26) for h in (2, 5)]
+    data = StoreData(learning={"r1": {"samples": heat}})
+    merge_history(data, "r1", plan_restore(_history_export(summer, {}), ROOMS, {}).rooms[0])
+    assert data.learning["r1"]["samples"] == [*heat, *summer[-40:]]
+
+
 def test_merged_stats_are_capped():
     days = {(date(2020, 1, 1) + timedelta(days=i)).isoformat(): 1.0 for i in range(MAX_STATS_DAYS + 5)}
     data = StoreData()

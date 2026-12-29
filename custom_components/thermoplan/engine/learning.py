@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import math
 import statistics
+from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from typing import Any
 
 HEAT = "heat"
 IDLE = "idle"
@@ -27,7 +29,7 @@ MIN_HEAT_RATE = 0.005  # degrees per minute (0.3 per hour): slower is a room bei
 MAX_GAP_MINUTES = 10
 MIN_OUTDOOR_GAP = 3.0  # room must be this much warmer than outside to learn k from an idle segment
 DEFAULT_OUTDOOR = 10.0
-MAX_SAMPLES = 40
+MAX_SAMPLES = 40  # kept per kind (heat, idle)
 
 
 def classify(hvac_state: str | None, current: float | None, setpoint: float | None, action: str | None = None) -> str | None:
@@ -141,6 +143,20 @@ class Model:
 
     def ready(self, min_samples: int) -> bool:
         return self.power is not None and self.n_heat >= min_samples
+
+
+def keep_newest(samples: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The newest ``MAX_SAMPLES`` stored samples of each kind, order (oldest first) unchanged.
+
+    Counted per kind: a room only cools down in summer, which must not push out the heat-ups of the last winter.
+    """
+    count: Counter[str] = Counter()
+    kept = []
+    for sample in reversed(samples):
+        count[sample["kind"]] += 1
+        if count[sample["kind"]] <= MAX_SAMPLES:
+            kept.append(sample)
+    return kept[::-1]
 
 
 def fit(samples: list[Sample]) -> Model:
