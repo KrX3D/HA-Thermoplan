@@ -20,6 +20,7 @@ from .model import RoomConfig, entity_references
 from .runtime import MISSING_PREFIX, STARTUP_GRACE
 
 BATTERY_HOLD = timedelta(minutes=30)
+LEFT_OFF_WARN = timedelta(minutes=30)  # too cold with a thermostat something else switched off: warning
 BT_NO_EFFECT_WARN = timedelta(minutes=60)  # Better Thermostat not followed this long: warning
 BT_NO_EFFECT_LEARN = timedelta(minutes=10)  # and this long: heat-ups are not learned
 
@@ -292,6 +293,7 @@ class WarningsMixin:
             # unavailable (every thermostat of the room)
             if state is None:
                 rt.unavail_since = rt.unavail_since or now
+                rt.left_off_since = None
                 minutes = int((now - rt.unavail_since).total_seconds() // 60)
                 if minutes >= int(cfg["unavailable_minutes"]):
                     found[f"{room.id}:unavailable"] = ("warning_unavailable", {"room": room.name, "minutes": minutes}, {})
@@ -320,6 +322,18 @@ class WarningsMixin:
                     )
             else:
                 rt.unreach_since = None
+            # off, but not by Thermoplan, although the room needs heat (frost protection has its own warning)
+            off = self.left_off(room, rt)
+            if off and current is not None and current < target - 0.5 and not rt.frost.active:
+                rt.left_off_since = rt.left_off_since or now
+                minutes = int((now - rt.left_off_since).total_seconds() // 60)
+                if now - rt.left_off_since >= LEFT_OFF_WARN:
+                    found[f"{room.id}:left_off"] = (
+                        "warning_left_off", {"room": room.name, "entity": ", ".join(off), "minutes": minutes},
+                        {"current": (current, "g"), "target": (target, "g")},
+                    )
+            else:
+                rt.left_off_since = None
             # the real device does not follow Better Thermostat
             gap = self.real_setpoint_gap(room, state)
             if gap is not None and gap >= float(cfg["mismatch"]) and not window:

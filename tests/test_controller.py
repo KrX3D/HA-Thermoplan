@@ -1715,3 +1715,57 @@ async def test_services_respect_user_permissions(hass, hass_storage, hass_read_o
             await hass.services.async_call(DOMAIN, service, data, blocking=True, context=context)
         assert controller.away_active
         await hass.services.async_call(DOMAIN, "set_away", {"days": 0}, blocking=True, context=context)
+
+
+async def test_thermostat_left_off_is_shown_warned_about_and_reset_is_logged(hass, hass_storage):
+    from datetime import timedelta
+
+    from custom_components.thermoplan.controller import local_now
+
+    hass.states.async_set(ROOM, "heat", {"temperature": 21, "current_temperature": 18})
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    async_mock_service(hass, "climate", "set_temperature")
+    entry = await _setup(hass, hass_storage)
+    controller = entry.runtime_data
+    room_id = next(iter(controller.rooms))
+    room, rt, key = controller.rooms[room_id], controller.runtime[room_id], f"{room_id}:left_off"
+    controller.data.room_plans[room_id] = {"Home": "s"}
+    await controller.async_evaluate()
+    assert controller.left_off(room, rt) == []
+
+    hass.states.async_set(ROOM, "off", {"temperature": 21, "current_temperature": 18})
+    await controller.async_evaluate()
+    await hass.async_block_till_done()
+    assert controller.left_off(room, rt) == [ROOM]
+    assert any(s.attributes.get("thermostats_off") == [ROOM] for s in hass.states.async_all("sensor"))
+    assert key not in controller.warnings  # not for 30 min yet
+
+    rt.left_off_since = local_now() - timedelta(minutes=31)
+    await controller.async_evaluate()
+    assert ROOM in controller.warnings[key] and "21 °C" in controller.warnings[key]
+
+    # an open window explains it
+    hass.states.async_set(ROOM, "off", {"temperature": 21, "current_temperature": 18, "window_open": True})
+    await controller.async_evaluate()
+    assert controller.left_off(room, rt) == [] and key not in controller.warnings
+
+    # warm enough: shown, but no warning
+    hass.states.async_set(ROOM, "off", {"temperature": 21, "current_temperature": 22})
+    await controller.async_evaluate()
+    assert controller.left_off(room, rt) == [ROOM] and rt.left_off_since is None
+
+    await controller.async_clear_overrides()
+    messages = [e["message"] for e in controller.events]
+    assert "Reset requested for all rooms" in messages
+    assert any(m.startswith("Reset: ") and ROOM in m and "switched on again" in m for m in messages)
+
+
+async def test_reset_without_a_manual_change_is_logged(hass, hass_storage):
+    hass.states.async_set(ROOM, "heat", {"temperature": 21})
+    async_mock_service(hass, "climate", "set_hvac_mode")
+    async_mock_service(hass, "climate", "set_temperature")
+    entry = await _setup(hass, hass_storage)
+    controller = entry.runtime_data
+    controller.data.state.off_by_us.clear()
+    await controller.async_clear_overrides(next(iter(controller.rooms)))
+    assert any(e["message"] == "Reset: no manual change to clear" for e in controller.events)

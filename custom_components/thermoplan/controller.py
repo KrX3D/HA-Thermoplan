@@ -307,10 +307,19 @@ class Controller(
 
     async def async_clear_overrides(self, room_id: str | None = None) -> None:
         """Drop manual overrides (one room, or all) so the schedule applies again."""
+        if room_id is None:
+            self.log("Reset requested for all rooms")
         for rid, rt in self.runtime.items():
             if room_id is None or rid == room_id:
-                if rt.override is not None:
-                    self.log("Manual override reset", self.rooms[rid].name)
+                notes = ["manual change cleared"] if rt.override is not None else []
+                off = self._off_not_ours(self.rooms[rid])
+                if off:
+                    notes.append(
+                        f"{', '.join(off)} is off (not switched off by Thermoplan) and is switched on again "
+                        "if the plan wants a temperature"
+                    )
+                if notes or room_id is not None:
+                    self.log(f"Reset: {'; '.join(notes) or 'no manual change to clear'}", self.rooms[rid].name)
                 rt.override = None
                 rt.take_control = True
         await self.async_cancel_holds(None if room_id is None else [room_id], evaluate=False)
