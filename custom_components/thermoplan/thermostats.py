@@ -69,6 +69,22 @@ class ThermostatMixin:
         off = self.data.state.off_by_us
         return entity in off or (entity == room.climate_entity and room.id in off)  # older versions stored room ids
 
+    def left_off(self, room: RoomConfig, rt: RoomRuntime) -> list[str]:
+        """Thermostats that are off although the plan wants a temperature, because something else switched them off.
+
+        Better Thermostat does that when its radiator thermostat reports off, also after its own command.
+        Empty while a window is open: then being off is intended.
+        """
+        if rt.decision is None or rt.decision.hold or rt.decision.target is None:
+            return []
+        if rt.window_since is not None or self.device_window_open(room):
+            return []
+        return self._off_not_ours(room)
+
+    def _off_not_ours(self, room: RoomConfig) -> list[str]:
+        states = {entity: self.hass.states.get(entity) for entity in room.climates}
+        return [e for e, s in states.items() if s is not None and s.state == STATE_OFF and not self._off_by_us(room, e)]
+
     async def _ensure_target(
         self, room: RoomConfig, entity: str, hvac: str, current: object, target: float
     ) -> None:

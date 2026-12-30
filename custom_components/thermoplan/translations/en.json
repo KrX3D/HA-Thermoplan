@@ -219,6 +219,7 @@
     "warning_fan_unavailable": { "message": "{room}: the fan {entity} has been unavailable for {minutes} min" },
     "warning_real_unavailable": { "message": "{room}: the real thermostat {entity} has been unavailable for {minutes} min" },
     "warning_unreachable": { "message": "{room}: {current} °C, the target of {target} °C has not been reached for {hours} h" },
+    "warning_left_off": { "message": "{room}: {entity} is off although the plan wants {target} °C (room {current} °C, for {minutes} min). It was not switched off by Thermoplan, so it is left alone; press Reset for this room to switch it on again" },
     "warning_mismatch": { "message": "{room}: the real thermostat differs by {gap} °C from the room thermostat" },
     "warning_unreachable_cause": { "message": "{room}: {current} °C, the target of {target} °C has not been reached for {hours} h. Likely cause: {cause}" },
     "warning_battery": { "message": "{room}: low battery: {items}" },

@@ -29,6 +29,7 @@ const STRINGS = {
     col_plan: "Plan",
     col_status: "Status",
     reset_override: "Reset",
+    left_off: "Thermostat is off", left_off_title: "Not switched off by Thermoplan, so it stays off. Reset switches it on again.",
     reset_all: "Reset manual changes and holds",
     manual: "Manual change",
     no_rooms: "No rooms yet. Add rooms in the Thermoplan sidebar panel (Rooms tab).",
@@ -70,6 +71,7 @@ const STRINGS = {
     col_plan: "Plan",
     col_status: "Status",
     reset_override: "Zurücksetzen",
+    left_off: "Thermostat ist aus", left_off_title: "Nicht von Thermoplan ausgeschaltet, bleibt deshalb aus. Zurücksetzen schaltet es wieder ein.",
     reset_all: "Manuelle Änderungen und Halten zurücksetzen",
     manual: "Manuelle Änderung",
     no_rooms: "Noch keine Räume. Räume im Thermoplan-Seitenleistenpanel (Reiter Räume) hinzufügen.",
@@ -421,6 +423,10 @@ function roomView(hass, room) {
       reason ? tr(hass, reason === "away" ? "away_reason" : reason) : "");
   }
   const status = [pill];
+  const leftOff = attrs.thermostats_off?.length > 0;
+  if (leftOff) {
+    status.push(h("span", { class: "pill warn", title: `${attrs.thermostats_off.join(", ")}: ${tr(hass, "left_off_title")}` }, tr(hass, "left_off")));
+  }
   const mini = (text, onclick, title) => h("button", { class: "btn secondary mini", title, onclick }, text);
   if (reason === "hold") {
     status.push(mini(tr(hass, "hold_cancel_btn"), () => hass.callService("thermoplan", "cancel_hold", { rooms: [room.name] })));
@@ -439,7 +445,7 @@ function roomView(hass, room) {
     status.push(h("span", { class: "muted next", title: `${attrs.fan_entity}: ${tr(hass, "fan_r_" + attrs.fan_reason)}` },
       `· ${tr(hass, "fan_short")} ${tr(hass, "fan_s_" + attrs.fan)}`));
   }
-  if (reason === "override" && room.button) {
+  if ((reason === "override" || leftOff) && room.button) {
     status.push(mini(tr(hass, "reset_override"), () => hass.callService("button", "press", { entity_id: room.button })));
   }
   return {

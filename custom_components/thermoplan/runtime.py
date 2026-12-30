@@ -97,6 +97,7 @@ class RoomRuntime:
     occ_raw_since: datetime | None = None
     occ_settled: bool | None = None
     unreach_since: datetime | None = None
+    left_off_since: datetime | None = None  # too cold with a thermostat that something else switched off since
     mismatch_since: datetime | None = None
     bt_no_effect_since: datetime | None = None  # Better Thermostat asks for heat the real thermostat does not give since
     bt_no_effect: tuple | None = None  # (valve % asked for, real thermostat attributes) while it lasts

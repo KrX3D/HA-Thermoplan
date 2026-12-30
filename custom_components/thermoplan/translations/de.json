@@ -219,6 +219,7 @@
     "warning_fan_unavailable": { "message": "{room}: Der Ventilator {entity} ist seit {minutes} min nicht erreichbar" },
     "warning_real_unavailable": { "message": "{room}: Das echte Thermostat {entity} ist seit {minutes} min nicht erreichbar" },
     "warning_unreachable": { "message": "{room}: {current} °C, die Solltemperatur von {target} °C wird seit {hours} h nicht erreicht" },
+    "warning_left_off": { "message": "{room}: {entity} ist aus, obwohl der Plan {target} °C vorsieht (Raum {current} °C, seit {minutes} min). Es wurde nicht von Thermoplan ausgeschaltet und bleibt deshalb aus; mit „Zurücksetzen“ bei diesem Raum wird es wieder eingeschaltet" },
     "warning_mismatch": { "message": "{room}: Das echte Thermostat weicht um {gap} °C vom Raumthermostat ab" },
     "warning_unreachable_cause": { "message": "{room}: {current} °C, die Solltemperatur von {target} °C wird seit {hours} h nicht erreicht. Wahrscheinliche Ursache: {cause}" },
     "warning_battery": { "message": "{room}: Batterie schwach: {items}" },
