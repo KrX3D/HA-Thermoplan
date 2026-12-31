@@ -1181,6 +1181,7 @@ async def test_diagnostics_hides_person_zone_and_calendar_text(hass, hass_storag
     controller.log("Could not notify via notify.mobile_app_pixel_9: timeout")
     controller.free_reason = "calendar event 'Urlaub Mallorca'"
     controller.log("Presence: person.alex changed from 'Gym Alex' to 'Work Alex'; no rule matches, profile unchanged")
+    controller.log("Presence rule from 'Gym Alex' to 'Work Alex' removed: its profile 'Eco' no longer exists")
     controller.log("Away from calendar started ('Urlaub Mallorca', until 2026-12-01 10:00)")
     controller.log("Free day: calendar event 'Urlaub Mallorca'; using the blocks of Sunday")
     controller.log("Profile changed from 'Away' to 'Home' (presence rule: person.alex changed from 'not_home' to 'Gym Alex')")
@@ -1204,6 +1205,7 @@ async def test_diagnostics_hides_person_zone_and_calendar_text(hass, hass_storag
     assert calendar["state"] == "on" and calendar["attributes"]["all_day"] is True
     assert diag["entities"][ROOM]["state"] == "heat"
     assert "Presence: person.**REDACTED** changed from" in text
+    assert "removed: its profile 'Eco' no longer exists" in text
     # profile names in the same line stay readable
     assert "Profile changed from 'Away' to 'Home' (presence rule: person.**REDACTED** changed from" in text
 

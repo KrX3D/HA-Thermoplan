@@ -38,6 +38,8 @@ _LOG_PATTERNS = (
     # Several persons: the common state follows the person's own change.
     (re.compile(r"(household changed from )'.*?' to '.*?'(?=;|\)|$| \(kept)"),
      rf"\1'{REDACTED}' to '{REDACTED}'"),
+    (re.compile(r"(Presence rule from ).*? to '.*?'(?= removed: its profile )"),
+     rf"\1'{REDACTED}' to '{REDACTED}'"),
     (re.compile(r"calendar event '.*?'(?=;|$)"), f"calendar event '{REDACTED}'"),
     (re.compile(r"Away from calendar started \('.*?'(?=, until|\))"), f"Away from calendar started ('{REDACTED}'"),
 )
