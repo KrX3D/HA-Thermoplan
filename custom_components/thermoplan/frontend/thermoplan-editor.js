@@ -8,6 +8,7 @@ import { renderHistory, HISTORY_STYLE } from "./thermoplan-history.js";
 import { renderHold } from "./thermoplan-hold.js";
 import { renderBackup } from "./thermoplan-backup.js";
 import { renderLearning, LEARNING_STYLE } from "./thermoplan-learning.js";
+import { removeProfileQuestion } from "./thermoplan-presence-logic.js";
 import { renderScheduleEditor, draftProblems, SCHEDULE_STYLE } from "./thermoplan-schedule-editor.js";
 
 addStrings(
@@ -23,7 +24,9 @@ addStrings(
     profiles: "Profiles", add_profile: "Add profile", rename: "Rename", remove: "Remove",
     profile_name: "Profile name", plans: "Which schedule applies per room and profile",
     none: "— none —", no_schedules: "No schedules yet.", no_profiles: "No profiles yet.",
-    confirm_remove: "Remove this profile? Its room assignments are lost.",
+    confirm_remove: "Remove the profile \"{profile}\"? Its room assignments are lost.",
+    confirm_remove_rules: "These presence rules switch to it and are removed too:",
+    rule_after_minutes: "after {n} min",
     prompt_rename: "New name for the profile", loading: "Loading…",
   },
   {
@@ -38,7 +41,9 @@ addStrings(
     profiles: "Profile", add_profile: "Profil hinzufügen", rename: "Umbenennen", remove: "Entfernen",
     profile_name: "Profilname", plans: "Welcher Zeitplan gilt pro Raum und Profil",
     none: "— keiner —", no_schedules: "Noch keine Zeitpläne.", no_profiles: "Noch keine Profile.",
-    confirm_remove: "Dieses Profil entfernen? Die Zuordnungen gehen verloren.",
+    confirm_remove: "Das Profil \"{profile}\" entfernen? Die Zuordnungen gehen verloren.",
+    confirm_remove_rules: "Diese Anwesenheitsregeln schalten darauf um und werden mit entfernt:",
+    rule_after_minutes: "nach {n} Min.",
     prompt_rename: "Neuer Name für das Profil", loading: "Lädt…",
   },
 );
@@ -228,6 +233,12 @@ export function mountEditor(root, getHass) {
 
   // ---- Plans tab --------------------------------------------------------
 
+  // Rename or remove: an open Settings draft still has the old profile and would write it back.
+  async function changeProfiles(profiles, renames = {}) {
+    await call({ type: "thermoplan/set_profiles", profiles, renames });
+    if (!state.error) state.settingsDraft = null;
+  }
+
   function renderPlans() {
     const { profiles, rooms, schedules, room_plans: plans } = state.data;
     const scheduleNames = Object.keys(schedules).sort();
@@ -236,12 +247,11 @@ export function mountEditor(root, getHass) {
       h("button", { title: T("rename"), onclick: () => {
         const next = (prompt(T("prompt_rename"), profile) || "").trim();
         if (next && next !== profile && !profiles.includes(next)) {
-          call({ type: "thermoplan/set_profiles", profiles: profiles.map((p) => (p === profile ? next : p)),
-            renames: { [profile]: next } });
+          changeProfiles(profiles.map((p) => (p === profile ? next : p)), { [profile]: next });
         }
       } }, "✎"),
       h("button", { title: T("remove"), onclick: () => {
-        if (confirm(T("confirm_remove"))) call({ type: "thermoplan/set_profiles", profiles: profiles.filter((p) => p !== profile) });
+        if (confirm(removeProfileQuestion(state.data.settings, profile, T))) changeProfiles(profiles.filter((p) => p !== profile));
       } }, "✕"))));
     const addInput = h("input", { type: "text", placeholder: T("profile_name") });
     const addBtn = h("button", { class: "btn", onclick: () => {
