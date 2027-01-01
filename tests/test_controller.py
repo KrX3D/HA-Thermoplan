@@ -1632,7 +1632,8 @@ async def test_fan_runs_in_season_and_stops_for_an_open_window(hass, hass_storag
     assert any(e.get("kind") == "fan" and "window" in e["message"] for e in controller.events)
 
 
-async def test_fan_left_alone_outside_season_and_when_not_ours(hass, hass_storage):
+async def test_fan_left_alone_outside_season_and_when_not_ours(hass, hass_storage, freezer):
+    freezer.move_to("2026-04-15T10:00:00+00:00")  # a fixed day outside the season set below
     controller, room_id, sent, calls = await _fan_setup(hass, hass_storage, {"fan_min_target": 25.0}, fan_state="on")
     assert sent() == []  # target 21 is below 25: off wanted, but the fan was not turned on by Thermoplan
     assert controller.runtime[room_id].fan_reason == "low_target"

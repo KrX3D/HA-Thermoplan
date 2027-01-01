@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from homeassistant.const import STATE_ON
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
 
 from .engine.daytype import calendar_matches, workday_sensor_says_holiday
 
 _DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+def _forecast_day(item: dict) -> date | None:
+    """Local day of a daily forecast; many services give local midnight in UTC, which is the day before."""
+    when = dt_util.parse_datetime(str(item.get("datetime", "")))
+    if when is None:
+        return None
+    return (dt_util.as_local(when) if when.tzinfo else when).date()
 
 
 class GlobalFeaturesMixin:
@@ -91,8 +100,8 @@ class GlobalFeaturesMixin:
                     blocking=True, return_response=True,
                 )
                 items = (response or {}).get(feature["entity"], {}).get("forecast", [])
-                today = now.date().isoformat()
-                item = next((i for i in items if str(i.get("datetime", "")).startswith(today)), items[0] if items else None)
+                today = now.date()
+                item = next((i for i in items if _forecast_day(i) == today), items[0] if items else None)
                 self.forecast_max = float(item["temperature"]) if item and item.get("temperature") is not None else None
                 self._forecast_failed = False
             except (HomeAssistantError, KeyError, TypeError, ValueError) as err:
