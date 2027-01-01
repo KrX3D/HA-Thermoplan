@@ -198,3 +198,18 @@ async def test_diagnostics_hides_the_stored_household(hass, hass_storage):
     diag = await async_get_config_entry_diagnostics(hass, entry)
     assert diag["state"]["presence"]["state"] == "not_home"
     assert "Secret Place" not in str(diag) and "person.alex" not in str(diag)
+
+
+async def test_removed_profile_takes_its_rules_along(hass, hass_storage, freezer):
+    rules = [*_rules(10), PresenceRule("Work Alex", "Away", from_state="Gym Alex")]
+    entry = await _start(hass, hass_storage, rules, alex="home")
+    await _move(hass, "alex", "not_home")  # the switch to Away is waiting
+    await entry.runtime_data.async_set_profiles(["Party", "Home"])  # reloads
+    await hass.async_block_till_done()
+    controller = entry.runtime_data
+    assert controller.data.settings.presence_rules == [PresenceRule("home", "Home")]
+    await _after(hass, freezer, 15)
+    assert _profile(entry) == "Home"  # not the first profile of the list
+    messages = [event["message"] for event in controller.events]
+    assert "Presence rule from any state to 'not_home' removed: its profile 'Away' no longer exists" in messages
+    assert "Presence rule from 'Gym Alex' to 'Work Alex' removed: its profile 'Away' no longer exists" in messages

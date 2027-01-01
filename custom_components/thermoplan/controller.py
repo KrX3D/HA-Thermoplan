@@ -505,9 +505,11 @@ class Controller(
         for plan in data.room_plans.values():
             for name in [p for p in plan if p not in profiles]:
                 del plan[name]
-        for rule in data.settings.presence_rules:
-            if rule.profile not in profiles:
-                rule.profile = profiles[0] if profiles else ""
+        # Never move a rule to another profile: leaving home could then start normal heating.
+        for rule in [r for r in data.settings.presence_rules if r.profile not in profiles]:
+            data.settings.presence_rules.remove(rule)
+            before = f"'{rule.from_state}'" if rule.from_state else "any state"
+            self.log(f"Presence rule from {before} to '{rule.state}' removed: its profile '{rule.profile}' no longer exists")
         await self._save_and_reload()
 
     async def async_set_schedule(self, schedule: Schedule) -> None:
